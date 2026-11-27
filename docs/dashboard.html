@@ -565,11 +565,11 @@
       const q = query.toLowerCase();
       const matches = (citizens || [])
         .map(c => {
-          const label = c.displayName || c.name || c.username || '';
-          const user = c.username || '';
-          const hay = (label + ' ' + user + ' ' + (c.handle || '')).toLowerCase();
-          const score = label.toLowerCase().startsWith(q) || user.startsWith(q) ? 2 : hay.includes(q) ? 1 : 0;
-          return { ...c, label, user, score };
+          const label = c.displayName || c.name || 'Citizen';
+          const id = c.uuid || c.username || '';
+          const hay = (label + ' ' + (c.username || '') + ' ' + (c.handle || '')).toLowerCase();
+          const score = label.toLowerCase().startsWith(q) ? 2 : hay.includes(q) ? 1 : 0;
+          return { ...c, label, user: id, score };
         })
         .filter(m => m.score > 0)
         .sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
@@ -579,7 +579,7 @@
       } else {
         dropdown.innerHTML = matches.map(m =>
           `<li class="px-4 py-2.5 text-sm hover:bg-vv-green-500/10 cursor-pointer transition"
-               onclick="selectCitizen(${JSON.stringify(m.user)}, ${JSON.stringify(m.label)})">${m.label} <span class="text-white/30 text-xs">${m.user}</span></li>`
+               onclick="selectCitizen(${JSON.stringify(m.user)}, ${JSON.stringify(m.label)})">${m.label}</li>`
         ).join('');
       }
       dropdown.classList.remove('hidden');
@@ -591,7 +591,7 @@
       document.getElementById('citizen-dropdown').classList.add('hidden');
       const el = document.getElementById('selected-citizen');
       if (el) {
-        el.textContent = 'Sending to: ' + (label || username) + ' (@' + username + ')';
+        el.textContent = 'Sending to: ' + (label || 'citizen');
         el.classList.remove('hidden');
       }
     }
@@ -875,7 +875,7 @@
         .filter(r => r.key && !coOwners.includes(r.key))
         .sort((a, b) => a.label.localeCompare(b.label));
       sel.innerHTML = '<option value="">Select a citizen…</option>' +
-        rows.map(r => `<option value="${r.key}">${r.label} (@${r.key})</option>`).join('');
+        rows.map(r => `<option value="${r.key}">${r.label}</option>`).join('');
     }
     function addCoOwnerFromSelect() {
       const sel = document.getElementById('co-owner-select');
