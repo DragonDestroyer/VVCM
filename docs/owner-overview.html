@@ -93,8 +93,8 @@
                 onclick="VV_openChangelog()"
                 class="w-7 h-7 rounded-full border border-white/20 text-white/50 hover:text-vv-green-400 hover:border-vv-green-500/50 text-xs font-serif italic flex items-center justify-center">i</button>
 
-        <img src="https://cdn.discordapp.com/embed/avatars/2.png" class="w-8 h-8 rounded-full ring-1 ring-vv-green-500/50" alt="" />
-        <span class="text-sm text-white/70 hidden sm:inline">Dragon_Destroyer</span>
+        <img id="header-avatar" src="https://cdn.discordapp.com/embed/avatars/0.png" class="w-8 h-8 rounded-full ring-1 ring-vv-green-500/50" alt="" />
+        <span id="header-name" class="text-sm text-white/70 hidden sm:inline">—</span>
         <a href="index.html" class="text-xs text-white/40 hover:text-vv-green-400 transition ml-2">Sign out</a>
       </div>
     </div>
@@ -1387,16 +1387,26 @@
 
   <script>
     // Admin panel access — only these citizens see the header control
-    window.VV_ADMIN_PANEL_ACCESS = ['Dragon_Destroyer', 'Apple'];
-    window.VV_CURRENT_USER = window.VV_CURRENT_USER || 'Dragon_Destroyer';
-    (function showAdminPanelButton() {
+    window.VV_CURRENT_USER = '';
+    async function showRealUser() {
       const btn = document.getElementById('admin-panel-btn');
-      if (!btn) return;
-      const allowed = window.VV_ADMIN_PANEL_ACCESS.map(n => n.toLowerCase());
-      if (allowed.includes(String(window.VV_CURRENT_USER).toLowerCase())) {
-        btn.classList.remove('hidden');
-      }
-    })();
+      if (btn) btn.classList.add('hidden');
+      try {
+        const me = await VV_WORKER.get('/me');
+        const u = me.ok && me.data ? me.data : null;
+        const name = u ? (u.displayName || u.handle || '—') : '—';
+        const hn = document.getElementById('header-name');
+        if (hn) hn.textContent = name;
+        window.VV_CURRENT_USER = name;
+        const av = document.getElementById('header-avatar');
+        if (av && u && u.avatar) av.src = u.avatar;
+        if (btn && window.VV_ADMIN_URL) {
+          const probe = await VV_WORKER.adminGet('/admin/stats');
+          if (probe.ok) btn.classList.remove('hidden');
+        }
+      } catch (e) {}
+    }
+    showRealUser();
   </script>
 
 
@@ -1885,6 +1895,11 @@
       }
 
       COMPANY = res.data;
+      const role = String(COMPANY.role || '').toLowerCase();
+      if (role && role !== 'owner' && role !== 'co-owner' && role !== 'admin') {
+        window.location.replace('worker-overview.html?id=' + encodeURIComponent(COMPANY.id || id));
+        return;
+      }
       document.title = (COMPANY.name || 'Company') + ' · VAULT';
       renderCompanyRoster(COMPANY);
       renderOpenPositions(COMPANY);
