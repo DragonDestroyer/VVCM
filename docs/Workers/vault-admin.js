@@ -255,7 +255,10 @@ async function appendCityTransfer(env, entry) {
 }
 
 function json(data, status = 200) {
-  return Response.json(data, { status });
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store, private", Vary: "Authorization" },
+  });
 }
 
 function cors(env, res) {
@@ -274,6 +277,11 @@ async function sessionFromRequest(request, env) {
   const session = await env.AUTH.get(`session:${token}`, "json");
   if (!session) return null;
   if (session.exp && Date.now() > session.exp) return null;
+  if (session.epoch !== 2) return null;
+  const active = session.discordUsername
+    ? await env.AUTH.get(`activeSession:${String(session.discordUsername).toLowerCase()}`)
+    : "";
+  if (active && active !== token) return null;
   return { token, session };
 }
 
