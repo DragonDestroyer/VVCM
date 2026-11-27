@@ -103,6 +103,7 @@ window.VV_WORKER = {
           headers,
           body: body !== undefined ? JSON.stringify(body) : undefined,
           credentials: 'omit',
+          cache: 'no-store',
           signal: ctrl.signal,
         });
       } catch (err) {
@@ -176,8 +177,8 @@ window.VV_AUTH = {
     const q = new URLSearchParams({ discordUsername, challengeId });
     return VV_WORKER.authGet('/auth/challenge-status?' + q.toString());
   },
-  verifyCode(discordUsername, code) {
-    return VV_WORKER.authPost('/auth/verify', { discordUsername, code });
+  verifyCode(discordUsername, code, challengeId) {
+    return VV_WORKER.authPost('/auth/verify', { discordUsername, code, challengeId });
   },
 };
 
