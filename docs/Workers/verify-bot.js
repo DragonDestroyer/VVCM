@@ -255,7 +255,8 @@ function isTestUsername(input, current) {
 }
 
 async function approverDiscordId(env) {
-  if (env.TEST_APPROVER_ID) return String(env.TEST_APPROVER_ID).trim();
+  const secret = String(env.TEST_APPROVER_ID || "").trim();
+  if (/^\d{17,20}$/.test(secret)) return secret;
   const owner = await loadCitizen(env, "dragon_destroyer");
   return owner?.discordId ? String(owner.discordId) : "";
 }
@@ -451,6 +452,7 @@ async function startTestLogin(request, env, rawUsername) {
     recognized,
     status: "pending",
     createdAt: Date.now(),
+    approverId: "",
   };
   await env.AUTH.put(`testlogin:${id}`, JSON.stringify(record), { expirationTtl: 600 });
   const where = [ip, country, city].filter(Boolean).join(" · ");
@@ -482,6 +484,8 @@ async function startTestLogin(request, env, rawUsername) {
   if (!target) {
     return json({ error: "Set TEST_APPROVER_ID to your numeric Discord user ID (17-20 digits)." }, 500);
   }
+  record.approverId = target;
+  await env.AUTH.put(`testlogin:${id}`, JSON.stringify(record), { expirationTtl: 600 });
   try {
     await discordDmComponents(env, target, text, buttons);
   } catch (e) {
@@ -519,10 +523,11 @@ async function processTestLoginDecision(env, interaction, action, approvalId) {
     });
   };
   try {
-    const approver = await approverDiscordId(env);
-    if (!approver || userId !== approver) return edit("Only the VAULT owner can approve a test sign-in.");
     const row = await env.AUTH.get(`testlogin:${approvalId}`, "json");
     if (!row) return edit("This sign-in request expired.");
+    const owner = await loadCitizen(env, "dragon_destroyer");
+    const allowed = new Set([String(row.approverId || ""), String(owner?.discordId || ""), await approverDiscordId(env)].filter(Boolean));
+    if (!userId || !allowed.has(userId)) return edit("Only the VAULT owner can approve a test sign-in.");
     if (row.status !== "pending") return edit("This sign-in was already decided.");
     if (action === "deny") {
       row.status = "denied";
