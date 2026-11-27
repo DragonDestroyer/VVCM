@@ -234,7 +234,9 @@ async function fetchDiscordUser(env, discordId) {
   return res.json();
 }
 
-const ADMIN_NAMES = ["dragon_destroyer", "apple"];
+const ADMIN_DISCORD_IDS = ["709539702599974953", "1264679298980249791"];
+const MAYOR_ROLE_ID = "1460666062981824643";
+const ADMIN_NAMES = [];
 
 function normCompanyName(name) {
   return String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -350,20 +352,45 @@ function isCoOwnerOf(co, uname) {
   return coOwnerNames(co).includes(u);
 }
 
+async function hasMayorRole(env, discordId) {
+  const id = String(discordId || "");
+  if (!/^\d{17,20}$/.test(id)) return false;
+  const cached = await env.AUTH.get(`mayor:${id}`);
+  if (cached === "1") return true;
+  if (cached === "0") return false;
+  const guildId = env.DISCORD_GUILD_ID || await env.AUTH.get("config:guildId");
+  if (!env.DISCORD_BOT_TOKEN || !guildId) {
+    const list = (await env.AUTH.get("directory:mayors", "json")) || [];
+    return (Array.isArray(list) ? list : []).map(String).includes(id);
+  }
+  const res = await fetch(`https://discord.com/api/v10/guilds/${guildId}/members/${id}`, {
+    headers: { Authorization: `Bot ${String(env.DISCORD_BOT_TOKEN).trim()}` },
+  });
+  if (!res.ok) return false;
+  const member = await res.json().catch(() => ({}));
+  const has = Array.isArray(member.roles) && member.roles.map(String).includes(MAYOR_ROLE_ID);
+  await env.AUTH.put(`mayor:${id}`, has ? "1" : "0", { expirationTtl: 180 });
+  return has;
+}
+
 async function isAdminUser(env, username) {
   const uname = String(username || "").toLowerCase();
   if (!uname) return false;
-  const list = (await env.AUTH.get("directory:admins", "json")) || [];
-  const rows = Array.isArray(list) ? list : [];
-  const allowed = new Set(rows.map((a) => String(a.username || a).toLowerCase()).filter(Boolean));
-  for (const seed of ADMIN_NAMES) allowed.add(seed);
-  if (allowed.has(uname)) return true;
   const c = await loadCitizen(env, uname);
   if (!c) return false;
-  if (c.admin === true) return true;
-  if (String(c.username || "").toLowerCase() && allowed.has(String(c.username).toLowerCase())) return true;
-  if (c.discordId && rows.some((a) => a && String(a.discordId || "") === String(c.discordId))) return true;
+  const id = String(c.discordId || "");
+  if (ADMIN_DISCORD_IDS.includes(id)) return true;
+  if (await hasMayorRole(env, id)) return true;
   return false;
+}
+
+async function resolveCitizen(env, ref) {
+  const raw = String(ref || "").trim();
+  if (!raw) return null;
+  const byName = await loadCitizen(env, raw.toLowerCase());
+  if (byName) return byName;
+  const username = await env.AUTH.get(`uuid:${raw}`);
+  return username ? loadCitizen(env, username) : null;
 }
 
 async function appendCityTransfer(env, entry) {
@@ -566,19 +593,30 @@ async function meGigs(request, env) {
 async function listCitizens(request, env) {
   const s = await sessionFromRequest(request, env);
   if (!s) return json({ error: "Unauthorized" }, 401);
+  const admin = await isAdminUser(env, s.session.discordUsername);
   const dir = (await env.AUTH.get("directory:citizens", "json")) || [];
   const items = [];
   for (const row of dir) {
     const username = String(row.username || row.handle || "").toLowerCase();
     let live = username ? await loadCitizen(env, username) : null;
     const c = live || row;
-    items.push({
-      username: String(c.username || username || "").toLowerCase(),
-      displayName: c.displayName || c.username || row.displayName || username,
-      name: c.displayName || c.username || row.displayName || username,
-      handle: c.handle || username,
-      uuid: c.uuid || row.uuid,
-    });
+    if (!c.uuid && live) {
+      c.uuid = crypto.randomUUID();
+      await saveCitizen(env, c);
+    }
+    const displayName = c.displayName || "Citizen";
+    if (admin) {
+      items.push({
+        username: String(c.username || username || "").toLowerCase(),
+        displayName,
+        name: displayName,
+        handle: c.handle || username,
+        uuid: c.uuid || row.uuid,
+        discordId: c.discordId || "",
+      });
+    } else if (c.uuid) {
+      items.push({ uuid: c.uuid, displayName, name: displayName });
+    }
   }
   return json({ items });
 }
@@ -610,7 +648,7 @@ async function transfer(request, env) {
   }
 
   const from = await loadCitizen(env, s.session.discordUsername);
-  const to = await loadCitizen(env, toUsername);
+  const to = await resolveCitizen(env, toUsername);
   if (!from || !to) return json({ error: "Citizen not found" }, 404);
 
   await ensureLedgerFields(env, from);
@@ -691,6 +729,18 @@ async function debit(request, env) {
 }
 
 
+
+async function normalizeCoOwners(env, list) {
+  const out = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    const ref = typeof raw === "string" ? raw : (raw.username || raw.uuid || raw.id || "");
+    const citizen = await resolveCitizen(env, ref);
+    const username = String(citizen?.username || "").toLowerCase();
+    if (username && !out.includes(username)) out.push(username);
+  }
+  return out;
+}
+
 async function companyApply(request, env) {
   const s = await sessionFromRequest(request, env);
   if (!s) return json({ error: "Unauthorized" }, 401);
@@ -756,7 +806,7 @@ async function companyApply(request, env) {
     description: String(body.description || "").slice(0, 2000),
     applicant: username,
     applicantDisplay: citizen.displayName || username,
-    coOwners: Array.isArray(body.coOwners) ? body.coOwners : [],
+    coOwners: await normalizeCoOwners(env, body.coOwners),
     departments: Array.isArray(body.departments) ? body.departments : [],
     application: String(body.application || "").slice(0, 4000),
     personalFunds,
@@ -1369,7 +1419,7 @@ async function createJobOffer(request, env) {
   if (String(co.owner || "").toLowerCase() !== uname) {
     return json({ error: "Only the owner can send job offers" }, 403);
   }
-  const target = await loadCitizen(env, toUsername);
+  const target = await resolveCitizen(env, toUsername);
   if (!target) return json({ error: "Citizen not found" }, 404);
 
   const id = crypto.randomUUID();
@@ -1539,7 +1589,7 @@ async function companyPay(request, env, id) {
   if (!toUsername || !(amount > 0) || !Number.isFinite(amount)) {
     return json({ error: "Citizen and a positive amount are required" }, 400);
   }
-  const to = await loadCitizen(env, toUsername);
+  const to = await resolveCitizen(env, toUsername);
   if (!to) return json({ error: "Citizen not found" }, 404);
   if (!to.uuid) to.uuid = crypto.randomUUID();
   if (typeof to.balance !== "number") to.balance = 0;
@@ -1618,7 +1668,7 @@ async function updateCompanyStructure(request, env, id) {
   if (gate.error) return gate.error;
   const body = await request.json().catch(() => ({}));
   if (Array.isArray(body.departments)) co.departments = body.departments;
-  if (Array.isArray(body.coOwners)) co.coOwners = body.coOwners;
+  if (Array.isArray(body.coOwners)) co.coOwners = await normalizeCoOwners(env, body.coOwners);
   if (typeof body.description === "string") co.description = body.description.slice(0, 2000);
   const logo = String(body.logo || "");
   if (logo.startsWith("data:image/") && logo.length < 400000) co.logo = logo;
