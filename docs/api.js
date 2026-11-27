@@ -93,6 +93,14 @@ window.VV_WORKER = {
       };
       const token = this.getToken();
       if (token) headers.Authorization = 'Bearer ' + token;
+      try {
+        let device = localStorage.getItem('vv_device');
+        if (!device) {
+          device = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
+          localStorage.setItem('vv_device', device);
+        }
+        headers['X-Vault-Device'] = device;
+      } catch (_) {}
 
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), Number(timeoutMs) > 0 ? Number(timeoutMs) : 10000);
@@ -170,8 +178,11 @@ window.VV_AUTH = {
   lookupCitizen(discordUsername) {
     return VV_WORKER.authPost('/auth/lookup', { discordUsername });
   },
-  startChallenge(discordUsername) {
-    return VV_WORKER.authPost('/auth/start-challenge', { discordUsername });
+  startChallenge(discordUsername, deviceId) {
+    return VV_WORKER.authPost('/auth/start-challenge', { discordUsername, deviceId });
+  },
+  testStatus(id) {
+    return VV_WORKER.authGet('/auth/test-status?id=' + encodeURIComponent(id));
   },
   challengeStatus(discordUsername, challengeId) {
     const q = new URLSearchParams({ discordUsername, challengeId });
