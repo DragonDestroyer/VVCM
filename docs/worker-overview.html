@@ -88,7 +88,7 @@
                 class="w-7 h-7 rounded-full border border-white/20 text-white/50 hover:text-vv-green-400 hover:border-vv-green-500/50 text-xs font-serif italic flex items-center justify-center">i</button>
         <img id="header-avatar" src="https://cdn.discordapp.com/embed/avatars/0.png" class="w-8 h-8 rounded-full ring-1 ring-vv-green-500/50" alt="" />
         <span id="header-name" class="text-sm text-white/70 hidden sm:inline">—</span>
-        <a href="index.html" class="text-xs text-white/40 hover:text-vv-green-400 transition ml-2">Sign out</a>
+        <a href="index.html" class="text-xs text-white/40 hover:text-vv-green-400 transition ml-2" onclick="VV_signOut(event)">Sign out</a>
       </div>
     </div>
   </header>
@@ -271,8 +271,14 @@
 
   <script>
     // Admin panel access — only these citizens see the header control
-    window.VV_ADMIN_PANEL_ACCESS = ['Dragon_Destroyer', 'dragon_destroyer', 'Apple', 'apple'];
-    // Visibility refined after /me in loadWorkerOverview via admin probe if needed
+    (async function showAdminIfAllowed() {
+      const btn = document.getElementById('admin-panel-btn');
+      if (!btn || !window.VV_ADMIN_URL) return;
+      try {
+        const probe = await VV_WORKER.adminGet('/admin/stats');
+        if (probe.ok) btn.classList.remove('hidden');
+      } catch (_) {}
+    })();
   </script>
 
 
