@@ -249,22 +249,42 @@ function coOwnerNames(co) {
 }
 
 
-function rosterMembership(co, uname) {
-  const u = String(uname || "").toLowerCase();
-  if (!u || !co) return null;
+function normId(s) {
+  return String(s || "").toLowerCase().replace(/^@/, "").trim();
+}
+
+function memberNames(m) {
+  if (typeof m === "string") return [normId(m)].filter(Boolean);
+  return [m?.username, m?.handle, m?.name, m?.displayName]
+    .map(normId)
+    .filter(Boolean);
+}
+
+function rosterMembership(co, uname, aliases = []) {
+  const wanted = new Set([normId(uname), ...aliases.map(normId)].filter(Boolean));
+  if (!wanted.size || !co) return null;
+  const matches = (m) => memberNames(m).some((n) => wanted.has(n));
   for (const dept of co.departments || []) {
-    for (const role of dept.roles || dept.jobs || []) {
+    const deptName = dept.name || "General";
+    for (const m of dept.members || []) {
+      if (matches(m)) {
+        return {
+          role: (typeof m === "object" && (m.role || m.name)) || "Worker",
+          department: deptName,
+          salary: Number((typeof m === "object" && (m.salary || m.rate)) || 0) || 0,
+        };
+      }
+    }
+    const roles = [];
+    walkRoles(dept.roles || dept.jobs || [], (role) => roles.push(role));
+    for (const role of roles) {
       for (const m of role.members || role.assignees || []) {
-        const names = [m?.username, m?.handle, m?.name, m?.displayName]
-          .map((n) => String(n || "").toLowerCase())
-          .filter(Boolean);
-        if (names.includes(u)) {
-          return {
-            role: role.role || role.name || "Worker",
-            department: dept.name || "General",
-            salary: Number(role.salary || 0) || 0,
-          };
-        }
+        if (!matches(m)) continue;
+        return {
+          role: role.role || role.name || "Worker",
+          department: deptName,
+          salary: Number(role.salary || 0) || 0,
+        };
       }
     }
   }
@@ -274,18 +294,24 @@ function rosterMembership(co, uname) {
 function collectRosterMembers(co) {
   const out = [];
   const seen = new Set();
+  const push = (username, role, department, salary) => {
+    username = normId(username);
+    if (!username || seen.has(username)) return;
+    seen.add(username);
+    out.push({ username, role, department, salary: Number(salary || 0) || 0 });
+  };
   for (const dept of co?.departments || []) {
-    for (const role of dept.roles || dept.jobs || []) {
+    const deptName = dept.name || "General";
+    for (const m of dept.members || []) {
+      const username = typeof m === "string" ? m : (m.username || m.handle || m.name);
+      push(username, (typeof m === "object" && m.role) || "Worker", deptName, typeof m === "object" ? m.salary || m.rate : 0);
+    }
+    const roles = [];
+    walkRoles(dept.roles || dept.jobs || [], (role) => roles.push(role));
+    for (const role of roles) {
       for (const m of role.members || role.assignees || []) {
-        const username = String(m?.username || m?.handle || "").toLowerCase();
-        if (!username || seen.has(username)) continue;
-        seen.add(username);
-        out.push({
-          username,
-          role: role.role || role.name || "Worker",
-          department: dept.name || "General",
-          salary: Number(role.salary || 0) || 0,
-        });
+        const username = typeof m === "string" ? m : (m.username || m.handle || m.name);
+        push(username, role.role || role.name || "Worker", deptName, role.salary || 0);
       }
     }
   }
@@ -503,16 +529,18 @@ async function meGigs(request, env) {
   }
   const dir = (await env.AUTH.get("directory:companies", "json")) || [];
   const uname = String(s.session.discordUsername || "").toLowerCase();
+  const aliases = [uname, citizen?.username, citizen?.handle, citizen?.displayName, citizen?.name];
   const companies = Array.isArray(dir) ? dir : [];
+  let dirty = false;
   for (const co of companies) {
     if (!co?.id) continue;
     if (items.some((g) => g.companyId === co.id)) continue;
     const full = (await env.AUTH.get(`company:${co.id}`, "json")) || co;
-    const owner = String(full.owner || co.owner || "").toLowerCase() === uname;
-    const coOwn = isCoOwnerOf(full, uname);
-    const hit = rosterMembership(full, uname);
+    const owner = aliases.some((a) => normId(a) && normId(a) === normId(full.owner || co.owner));
+    const coOwn = aliases.some((a) => a && isCoOwnerOf(full, normId(a)));
+    const hit = rosterMembership(full, uname, aliases);
     if (!owner && !coOwn && !hit) continue;
-    items.push({
+    const gig = {
       companyId: co.id,
       company: full.name || co.name,
       role: owner ? "Owner" : coOwn ? "Co-owner" : hit.role,
@@ -521,8 +549,17 @@ async function meGigs(request, env) {
       href: (owner || coOwn)
         ? "owner-overview.html?id=" + encodeURIComponent(co.id)
         : "worker-overview.html?id=" + encodeURIComponent(co.id),
-    });
+    };
+    items.push(gig);
+    if (citizen && !owner && !coOwn) {
+      citizen.gigs = Array.isArray(citizen.gigs) ? citizen.gigs : [];
+      if (!citizen.gigs.some((g) => g.companyId === co.id)) {
+        citizen.gigs.push(gig);
+        dirty = true;
+      }
+    }
   }
+  if (dirty && citizen) await saveCitizen(env, citizen);
   return json({ items });
 }
 
@@ -832,7 +869,8 @@ async function meCompanies(request, env) {
     else if (isCoOwnerOf(co, uname)) await push(co.id, "co-owner");
     else {
       const full = (await env.AUTH.get(`company:${co.id}`, "json")) || co;
-      const hit = rosterMembership(full, uname);
+      const aliases = [uname, citizen?.username, citizen?.handle, citizen?.displayName, citizen?.name];
+      const hit = rosterMembership(full, uname, aliases);
       if (hit) await push(co.id, hit.role);
     }
   }
