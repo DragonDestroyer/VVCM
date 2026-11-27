@@ -74,7 +74,7 @@ export default {
         return cors(env, await meCompanies(request, env));
       }
       if (url.pathname === "/companies" && request.method === "GET") {
-        return cors(env, await listCompaniesPublic(env));
+        return cors(env, await listCompaniesPublic(request, env));
       }
       if (url.pathname.startsWith("/companies/") && request.method === "GET") {
         const rest = url.pathname.slice("/companies/".length);
@@ -932,18 +932,46 @@ function isVaultCompany(co) {
   return name === "vault" || name.startsWith("vault ");
 }
 
-async function listCompaniesPublic(env) {
+function companyOpenings(co) {
+  const openings = [];
+  for (const dept of co?.departments || []) {
+    const roles = [];
+    walkRoles(dept.roles || dept.jobs || [], (role) => roles.push(role));
+    for (const role of roles) {
+      const amount = Number(role.amount || role.openings || 0);
+      if (!(amount > 0)) continue;
+      const filled = (role.members || role.assignees || []).length;
+      const open = Math.max(0, amount - filled);
+      if (open > 0 && (role.role || role.name)) {
+        openings.push({
+          title: role.role || role.name,
+          open,
+          department: dept.name || "General",
+          salary: Number(role.salary || 0) || 0,
+        });
+      }
+    }
+  }
+  return openings;
+}
+
+async function listCompaniesPublic(request, env) {
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
   const dir = (await env.AUTH.get("directory:companies", "json")) || [];
-  return json({
-    items: dir.filter(isVaultCompany).map((c) => ({
-      id: c.id,
-      name: c.name,
-      owner: c.owner,
-      status: c.status || "Active",
-      staff: c.staff ?? 0,
-      public: true,
-    })),
-  });
+  const items = [];
+  for (const row of Array.isArray(dir) ? dir : []) {
+    const full = (await env.AUTH.get(`company:${row.id}`, "json")) || row;
+    items.push({
+      id: full.id || row.id,
+      name: full.name || row.name,
+      description: full.description || row.description || "",
+      status: full.status || row.status || "Active",
+      openings: companyOpenings(full),
+      public: isVaultCompany(full),
+    });
+  }
+  return json({ items });
 }
 
 async function getCompany(request, env, id) {
