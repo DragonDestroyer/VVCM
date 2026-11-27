@@ -215,9 +215,9 @@
         return { ok: true, ...(r.data || {}) };
       },
 
-      async verifyCode(discordUsername, code) {
+      async verifyCode(discordUsername, code, challengeId) {
         if (!VV_WORKER.baseUrl) return { ok: false, error: 'Sign-in worker is not connected yet.' };
-        const r = await VV_AUTH.verifyCode(discordUsername, code);
+        const r = await VV_AUTH.verifyCode(discordUsername, code, challengeId);
         if (!r.ok) return { ok: false, error: r.error || 'Invalid or expired code' };
         return { ok: true, citizen: r.data?.citizen, token: r.data?.token };
       },
@@ -379,7 +379,7 @@
       status.classList.remove('hidden');
 
       try {
-        const result = await AUTH_API.verifyCode(pendingUsername, code);
+        const result = await AUTH_API.verifyCode(pendingUsername, code, challengeId);
         if (!result.ok) {
           status.textContent = result.error || 'Invalid or expired code.';
           status.className = 'mt-3 text-sm text-red-400';
