@@ -64,7 +64,10 @@ export default {
 };
 
 function json(data, status = 200) {
-  return Response.json(data, { status });
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store, private", Vary: "Authorization" },
+  });
 }
 
 function cors(env, res) {
@@ -201,7 +204,13 @@ async function sessionFromRequest(request, env) {
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   if (!token) return null;
   const session = await env.AUTH.get(`session:${token}`, "json");
-  if (!session || (session.exp && Date.now() > session.exp)) return null;
+  if (!session) return null;
+  if (session.exp && Date.now() > session.exp) return null;
+  if (session.epoch !== 2) return null;
+  const active = session.discordUsername
+    ? await env.AUTH.get(`activeSession:${String(session.discordUsername).toLowerCase()}`)
+    : "";
+  if (active && active !== token) return null;
   return { token, session };
 }
 
@@ -269,24 +278,30 @@ async function verify(request, env) {
   const body = await request.json().catch(() => ({}));
   const username = String(body.discordUsername || "").trim().toLowerCase();
   const code = String(body.code || "").trim();
-  if (!username || !code) return json({ error: "Missing fields" }, 400);
+  const challengeId = String(body.challengeId || "").trim();
+  if (!username || !code || !challengeId) return json({ error: "Missing fields" }, 400);
 
   const row = await env.AUTH.get(`code:${username}`, "json");
   if (!row || Date.now() > row.expiresAt) return json({ error: "Code expired or missing" }, 400);
+  if (row.challengeId !== challengeId) return json({ error: "Code does not match this sign-in" }, 401);
   const hash = await sha256(code);
   if (hash !== row.codeHash) return json({ error: "Invalid code" }, 401);
   await env.AUTH.delete(`code:${username}`);
+  await env.AUTH.delete(`challenge:${challengeId}`);
 
   let citizen = await loadCitizen(env, username);
   if (!citizen) return json({ error: "Citizen not found" }, 404);
   citizen = await ensureCitizenProfile(env, citizen);
 
   const token = crypto.randomUUID();
+  await env.AUTH.put(`activeSession:${username}`, token, { expirationTtl: 72 * 3600 });
   await env.AUTH.put(
     `session:${token}`,
     JSON.stringify({
       discordUsername: username,
+      discordId: citizen.discordId ? String(citizen.discordId) : "",
       uuid: citizen.uuid,
+      epoch: 2,
       exp: Date.now() + 72 * 3600 * 1000,
     }),
     { expirationTtl: 72 * 3600 }
