@@ -1175,13 +1175,7 @@
       if (!btn) return;
       btn.classList.add('hidden');
 
-      // 1) Quick local match on any known identity field
-      if (u && localAdminMatch(u)) {
-        btn.classList.remove('hidden');
-        return;
-      }
-
-      // 2) Server source of truth (same list as administrator-dashboard gate)
+      // Server is the only source of truth. A Discord nickname must not reveal this.
       if (window.VV_ADMIN_URL && typeof VV_WORKER?.adminGet === 'function') {
         try {
           const probe = await VV_WORKER.adminGet('/admin/stats');
