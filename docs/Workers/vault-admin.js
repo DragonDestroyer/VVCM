@@ -320,13 +320,12 @@ async function isAdminCitizen(c, env) {
   if (!c) return false;
   if (c.admin === true) return true;
   const list = env ? await getAdminList(env) : [];
-  const allowed = adminUsernames(list);
-  const names = [
-    String(c.username || "").toLowerCase(),
-    String(c.handle || "").toLowerCase(),
-    String(c.displayName || "").toLowerCase(),
-  ];
-  return names.some((n) => n && allowed.has(n));
+  const rows = Array.isArray(list) ? list : [];
+  const allowed = adminUsernames(rows);
+  const uname = String(c.username || "").toLowerCase();
+  if (uname && allowed.has(uname)) return true;
+  if (c.discordId && rows.some((a) => a && String(a.discordId || "") === String(c.discordId))) return true;
+  return false;
 }
 
 async function requireAdmin(request, env) {
