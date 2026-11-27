@@ -43,11 +43,11 @@ export default {
         return cors(env, await meGigs(request, env));
       }
       if (url.pathname === "/citizens" && request.method === "GET") {
-        return cors(env, await listCitizens(env));
+        return cors(env, await listCitizens(request, env));
       }
       if (url.pathname.startsWith("/account/") && request.method === "GET") {
         const uuid = url.pathname.slice("/account/".length);
-        return cors(env, await accountByUuid(env, uuid));
+        return cors(env, await accountByUuid(request, env, uuid));
       }
       if (url.pathname === "/ledger/transfer" && request.method === "POST") {
         return cors(env, await transfer(request, env));
@@ -328,16 +328,16 @@ async function isAdminUser(env, username) {
   const uname = String(username || "").toLowerCase();
   if (!uname) return false;
   const list = (await env.AUTH.get("directory:admins", "json")) || [];
-  const allowed = new Set(
-    (Array.isArray(list) ? list : []).map((a) => String(a.username || a).toLowerCase()).filter(Boolean)
-  );
+  const rows = Array.isArray(list) ? list : [];
+  const allowed = new Set(rows.map((a) => String(a.username || a).toLowerCase()).filter(Boolean));
   for (const seed of ADMIN_NAMES) allowed.add(seed);
   if (allowed.has(uname)) return true;
   const c = await loadCitizen(env, uname);
   if (!c) return false;
   if (c.admin === true) return true;
-  const names = [c.username, c.handle, c.displayName].map((n) => String(n || "").toLowerCase());
-  return names.some((n) => n && allowed.has(n));
+  if (String(c.username || "").toLowerCase() && allowed.has(String(c.username).toLowerCase())) return true;
+  if (c.discordId && rows.some((a) => a && String(a.discordId || "") === String(c.discordId))) return true;
+  return false;
 }
 
 async function appendCityTransfer(env, entry) {
@@ -526,7 +526,9 @@ async function meGigs(request, env) {
   return json({ items });
 }
 
-async function listCitizens(env) {
+async function listCitizens(request, env) {
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
   const dir = (await env.AUTH.get("directory:citizens", "json")) || [];
   const items = [];
   for (const row of dir) {
@@ -544,7 +546,12 @@ async function listCitizens(env) {
   return json({ items });
 }
 
-async function accountByUuid(env, uuid) {
+async function accountByUuid(request, env, uuid) {
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
+  const me = await loadCitizen(env, s.session.discordUsername);
+  const admin = await isAdminUser(env, s.session.discordUsername);
+  if (!admin && String(me?.uuid || "") !== String(uuid)) return json({ error: "Forbidden" }, 403);
   const username = await env.AUTH.get(`uuid:${uuid}`);
   if (!username) return json({ error: "Unknown uuid" }, 404);
   let citizen = await loadCitizen(env, username);
@@ -608,7 +615,9 @@ async function transfer(request, env) {
 }
 
 async function credit(request, env) {
-  // Temporary open endpoint — lock down with admin check later
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
+  if (!(await isAdminUser(env, s.session.discordUsername))) return json({ error: "Forbidden" }, 403);
   const body = await request.json().catch(() => ({}));
   const username = String(body.username || "").trim().toLowerCase();
   const amount = Number(body.amount);
@@ -625,6 +634,9 @@ async function credit(request, env) {
 }
 
 async function debit(request, env) {
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
+  if (!(await isAdminUser(env, s.session.discordUsername))) return json({ error: "Forbidden" }, 403);
   const body = await request.json().catch(() => ({}));
   const username = String(body.username || "").trim().toLowerCase();
   const amount = Number(body.amount);
