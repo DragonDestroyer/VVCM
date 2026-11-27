@@ -208,7 +208,7 @@ function cors(env, res) {
   const headers = new Headers(res.headers);
   headers.set("Access-Control-Allow-Origin", origin);
   headers.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Vault-Device");
   return new Response(res.body, { status: res.status, headers });
 }
 
@@ -560,11 +560,6 @@ async function accountByUuid(request, env, uuid) {
   return json(publicCitizen(citizen));
 }
 
-function rejectTestMoney(a, b) {
-  if (a?.testAccount || b?.testAccount) return json({ error: "The test account cannot pay or receive money" }, 403);
-  return null;
-}
-
 async function transfer(request, env) {
   const s = await sessionFromRequest(request, env);
   if (!s) return json({ error: "Unauthorized" }, 401);
@@ -580,8 +575,6 @@ async function transfer(request, env) {
   const from = await loadCitizen(env, s.session.discordUsername);
   const to = await loadCitizen(env, toUsername);
   if (!from || !to) return json({ error: "Citizen not found" }, 404);
-  const blocked = rejectTestMoney(from, to);
-  if (blocked) return blocked;
 
   await ensureLedgerFields(env, from);
   await ensureLedgerFields(env, to);
@@ -1510,7 +1503,6 @@ async function companyPay(request, env, id) {
   }
   const to = await loadCitizen(env, toUsername);
   if (!to) return json({ error: "Citizen not found" }, 404);
-  if (to.testAccount) return json({ error: "The test account cannot receive money" }, 403);
   if (!to.uuid) to.uuid = crypto.randomUUID();
   if (typeof to.balance !== "number") to.balance = 0;
 
@@ -2040,7 +2032,7 @@ async function settleRoleAutopay(env, week) {
           const uname = String(member.username || member.handle || "").toLowerCase();
           if (!uname) continue;
           const citizen = await loadCitizen(env, uname);
-          if (!citizen || citizen.testAccount) continue;
+          if (!citizen) continue;
           if (!citizen.uuid) citizen.uuid = crypto.randomUUID();
           if (typeof citizen.balance !== "number") citizen.balance = 0;
           citizen.balance = Math.round((Number(citizen.balance) + amount) * 100) / 100;
@@ -2186,7 +2178,6 @@ async function bankTransfer(request, env) {
   const uname = String(s.session.discordUsername || "").toLowerCase();
   const citizen = await loadCitizen(env, uname);
   if (!citizen) return json({ error: "Citizen not found" }, 404);
-  if (citizen.testAccount) return json({ error: "The test account cannot pay or receive money" }, 403);
   const body = await request.json().catch(() => ({}));
   const amount = Math.round(Number(body.amount) * 100) / 100;
   const direction = String(body.direction || "deposit").toLowerCase();
