@@ -430,8 +430,6 @@ async function startChallenge(request, env) {
 
 
 async function startTestLogin(request, env, rawUsername) {
-  const approver = await approverDiscordId(env);
-  if (!approver) return json({ error: "Test approver is not configured" }, 500);
   const { username, citizen } = await ensureTestCitizen(env);
   const deviceId = String(request.headers.get("X-Vault-Device") || "").slice(0, 80);
   const ip = clientIp(request);
@@ -457,29 +455,38 @@ async function startTestLogin(request, env, rawUsername) {
   await env.AUTH.put(`testlogin:${id}`, JSON.stringify(record), { expirationTtl: 600 });
   const where = [ip, country, city].filter(Boolean).join(" · ");
   const when = new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
-  await discordDmComponents(
-    env,
-    approver,
-    [
-      "**VAULT test sign-in**",
-      "Someone is trying to sign in with the test account.",
-      "",
-      `Username: \`${username}\``,
-      `From: ${where}`,
-      `Device: ${ua}`,
-      `Recognized: ${recognized ? "yes — this device or IP was approved before" : "no — new device / IP"}`,
-      `Time: ${when}`,
-      "",
-      "Allow or deny this sign-in.",
-    ].join("\n"),
-    [{
-      type: 1,
-      components: [
-        { type: 2, style: 3, label: "Allow", custom_id: `test_login:approve:${id}` },
-        { type: 2, style: 4, label: "Deny", custom_id: `test_login:deny:${id}` },
-      ],
-    }]
-  );
+  const text = [
+    "**VAULT test sign-in**",
+    "Someone is trying to sign in with the test account.",
+    "",
+    "Username: `" + username + "`",
+    "From: " + where,
+    "Device: " + ua,
+    "Recognized: " + (recognized ? "yes — this device or IP was approved before" : "no — new device / IP"),
+    "Time: " + when,
+    "",
+    "Allow or deny this sign-in.",
+  ].join("\n");
+  const buttons = [{
+    type: 1,
+    components: [
+      { type: 2, style: 3, label: "Allow", custom_id: "test_login:approve:" + id },
+      { type: 2, style: 4, label: "Deny", custom_id: "test_login:deny:" + id },
+    ],
+  }];
+  const secretId = String(env.TEST_APPROVER_ID || "").trim();
+  const owner = await loadCitizen(env, "dragon_destroyer");
+  const ownerId = owner?.discordId ? String(owner.discordId) : "";
+  const secretOk = /^\d{17,20}$/.test(secretId);
+  const target = secretOk ? secretId : ownerId;
+  if (!target) {
+    return json({ error: "Set TEST_APPROVER_ID to your numeric Discord user ID (17-20 digits)." }, 500);
+  }
+  try {
+    await discordDmComponents(env, target, text, buttons);
+  } catch (e) {
+    return json({ error: "Could not DM the approver: " + (e.message || e) }, 502);
+  }
   ctxEnsureTestCommand(env);
   return json({ testLogin: true, approvalId: id, displayName: "VAULT test" });
 }
@@ -695,7 +702,10 @@ async function discordApi(env, path, init = {}) {
     },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`${res.status}: ${data.message || res.statusText}`);
+  if (!res.ok) {
+    const detail = data.errors ? JSON.stringify(data.errors).slice(0, 300) : "";
+    throw new Error(`${res.status}: ${data.message || res.statusText}${detail ? " " + detail : ""}`);
+  }
   return data;
 }
 
