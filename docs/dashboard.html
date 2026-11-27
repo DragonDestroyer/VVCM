@@ -1465,8 +1465,8 @@
       }
       try { await fillApplyCompanies(); } catch (e) { console.warn('apply companies', e); }
       try {
-        const gigRes = await VV_WORKER.get('/me/gigs');
-        const employed = gigRes.ok && gigRes.data && Array.isArray(gigRes.data.items) && gigRes.data.items.length > 0;
+        const known = Boolean((gigs && gigs.ok) || (mine && mine.ok));
+        const employed = !known || glist.length > 0;
         applyEmploymentGate(employed);
         await loadBanking();
       } catch (e) { console.warn('banking', e); }
