@@ -44,6 +44,9 @@ export default {
       if (url.pathname === "/auth/challenge-status" && request.method === "GET") {
         return cors(env, await challengeStatus(url, env));
       }
+      if (url.pathname === "/auth/test-status" && request.method === "GET") {
+        return cors(env, await testLoginStatus(url, env));
+      }
       if (url.pathname === "/auth/verify" && request.method === "POST") {
         return cors(env, await verify(request, env));
       }
@@ -236,20 +239,171 @@ async function appendTx(env, uuid, entry) {
 
 /* ---------- auth ---------- */
 
+
+const TEST_USERNAME_SEED = "82^wRZ%A4I^PAo*j&cj8A2yPP8ntQUuJ";
+const TEST_CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789^%*&";
+
+async function currentTestUsername(env) {
+  const stored = await env.AUTH.get("testaccount:username");
+  return stored || TEST_USERNAME_SEED;
+}
+
+function isTestUsername(input, current) {
+  const a = String(input || "").trim();
+  const b = String(current || "").trim();
+  return a.length > 0 && a.toLowerCase() === b.toLowerCase();
+}
+
+async function approverDiscordId(env) {
+  if (env.TEST_APPROVER_ID) return String(env.TEST_APPROVER_ID).trim();
+  const owner = await loadCitizen(env, "dragon_destroyer");
+  return owner?.discordId ? String(owner.discordId) : "";
+}
+
+async function ensureTestCitizen(env) {
+  const username = await currentTestUsername(env);
+  const keyName = username.toLowerCase();
+  let citizen = await loadCitizen(env, keyName);
+  if (!citizen) {
+    citizen = {
+      username: keyName,
+      displayName: "VAULT test",
+      handle: username,
+      testAccount: true,
+      balance: 0,
+      uuid: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+    };
+    await saveCitizen(env, citizen);
+  } else if (!citizen.testAccount) {
+    citizen.testAccount = true;
+    citizen.displayName = citizen.displayName || "VAULT test";
+    await saveCitizen(env, citizen);
+  }
+  return { username, citizen };
+}
+
+function physicsUsername() {
+  const buf = new Uint32Array(8);
+  crypto.getRandomValues(buf);
+  let x = (buf[0] / 2 ** 32) * 2 - 1;
+  let y = (buf[1] / 2 ** 32) * 2 - 1;
+  let z = (buf[2] / 2 ** 32) * 2 - 1;
+  let vx = (buf[3] / 2 ** 32) * 0.5 - 0.25;
+  let vy = (buf[4] / 2 ** 32) * 0.5 - 0.25;
+  let vz = (buf[5] / 2 ** 32) * 0.5 - 0.25;
+  const out = [];
+  for (let i = 0; i < 32; i++) {
+    vx += -0.18 * x + 0.09 * Math.sin(y * 6.28 + i);
+    vy += -0.14 * y + 0.08 * Math.cos(z * 5.1);
+    vz += -0.11 * z + 0.06 * Math.sin(x * 4.3 + y);
+    vx *= 0.9;
+    vy *= 0.9;
+    vz *= 0.9;
+    x += vx;
+    y += vy;
+    z += vz;
+    const sample = Math.abs(Math.sin(x * 12.7 + y * 7.3 + z * 3.1) * 1e7 + buf[i % 8]);
+    out.push(TEST_CHARSET[Math.floor(sample) % TEST_CHARSET.length]);
+  }
+  return out.join("");
+}
+
+async function regenerateTestUsername(env) {
+  const prev = await currentTestUsername(env);
+  const next = physicsUsername();
+  const old = await loadCitizen(env, prev.toLowerCase());
+  if (old) await env.AUTH.delete(`citizen:${prev.toLowerCase()}`);
+  await env.AUTH.put("testaccount:username", next);
+  const citizen = {
+    username: next.toLowerCase(),
+    displayName: "VAULT test",
+    handle: next,
+    testAccount: true,
+    balance: 0,
+    uuid: old?.uuid || crypto.randomUUID(),
+    createdAt: old?.createdAt || new Date().toISOString(),
+  };
+  await saveCitizen(env, citizen);
+  return { previous: prev, username: next };
+}
+
+function clientIp(request) {
+  return request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown";
+}
+
+async function memberInGuild(env, username) {
+  if (!env.DISCORD_GUILD_ID || !env.DISCORD_BOT_TOKEN) return false;
+  const url = `https://discord.com/api/v10/guilds/${env.DISCORD_GUILD_ID}/members/search?query=${encodeURIComponent(username)}&limit=5`;
+  const res = await fetch(url, { headers: { Authorization: `Bot ${String(env.DISCORD_BOT_TOKEN).trim()}` } });
+  if (!res.ok) return false;
+  const members = await res.json().catch(() => []);
+  const want = username.toLowerCase();
+  return (Array.isArray(members) ? members : []).some((m) => {
+    const u = m.user || {};
+    return [u.username, u.global_name, m.nick].some((n) => String(n || "").toLowerCase() === want);
+  });
+}
+
+async function discordDmComponents(env, discordId, content, components) {
+  const channel = await discordApi(env, "/users/@me/channels", {
+    method: "POST",
+    body: JSON.stringify({ recipient_id: String(discordId) }),
+  });
+  await discordApi(env, `/channels/${channel.id}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ content, components }),
+  });
+}
+
+async function ensureTestCommand(env) {
+  const appId = env.DISCORD_APPLICATION_ID || env.APPLICATION_ID;
+  if (!appId || !env.DISCORD_BOT_TOKEN) return;
+  const guildId = env.DISCORD_GUILD_ID;
+  const path = guildId
+    ? `/applications/${appId}/guilds/${guildId}/commands`
+    : `/applications/${appId}/commands`;
+  await fetch(`https://discord.com/api/v10${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bot ${String(env.DISCORD_BOT_TOKEN).trim()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      name: "testuser",
+      description: "Regenerate the VAULT test username. Owner only.",
+      type: 1,
+    }),
+  }).catch(() => {});
+}
+
 async function lookup(request, env) {
   const body = await request.json().catch(() => ({}));
-  const username = String(body.discordUsername || "").trim().toLowerCase();
-  if (!username) return json({ error: "discordUsername required" }, 400);
+  const raw = String(body.discordUsername || "").trim();
+  const username = raw.toLowerCase();
+  if (!raw) return json({ error: "discordUsername required" }, 400);
+  const testName = await currentTestUsername(env);
+  if (isTestUsername(raw, testName)) {
+    await ensureTestCitizen(env);
+    return json({ exists: true, testAccount: true, displayName: "VAULT test" });
+  }
   const citizen = await loadCitizen(env, username);
-  if (!citizen) return json({ exists: false, error: "Not a registered citizen" }, 404);
+  if (!citizen) {
+    const inServer = await memberInGuild(env, raw);
+    if (!inServer) return json({ exists: false, error: "Failed to verify" }, 404);
+    return json({ exists: false, error: "Not a registered citizen" }, 404);
+  }
   return json({ exists: true, displayName: citizen.displayName || username });
 }
 
 async function startChallenge(request, env) {
   if (!env.DISCORD_BOT_TOKEN) return json({ error: "DISCORD_BOT_TOKEN secret is not set" }, 500);
   const body = await request.json().catch(() => ({}));
-  const username = String(body.discordUsername || "").trim().toLowerCase();
-  if (!username) return json({ error: "discordUsername required" }, 400);
+  const raw = String(body.discordUsername || "").trim();
+  const username = raw.toLowerCase();
+  if (!raw) return json({ error: "discordUsername required" }, 400);
+  const testName = await currentTestUsername(env);
+  if (isTestUsername(raw, testName)) return startTestLogin(request, env, raw);
   const citizen = await loadCitizen(env, username);
   if (!citizen?.discordId) return json({ error: "Not a registered citizen" }, 404);
 
@@ -272,6 +426,133 @@ async function startChallenge(request, env) {
     correctNumber,
     displayName: citizen.displayName || username,
   });
+}
+
+
+async function startTestLogin(request, env, rawUsername) {
+  const approver = await approverDiscordId(env);
+  if (!approver) return json({ error: "Test approver is not configured" }, 500);
+  const { username, citizen } = await ensureTestCitizen(env);
+  const deviceId = String(request.headers.get("X-Vault-Device") || "").slice(0, 80);
+  const ip = clientIp(request);
+  const country = request.headers.get("CF-IPCountry") || "unknown";
+  const city = request.headers.get("CF-IPCity") || "";
+  const ua = String(request.headers.get("User-Agent") || "unknown").slice(0, 180);
+  const seen = await env.AUTH.get(`testseen:${deviceId || ip}`);
+  const recognized = Boolean(seen);
+  const id = crypto.randomUUID();
+  const record = {
+    id,
+    username,
+    citizenUsername: citizen.username,
+    ip,
+    country,
+    city,
+    ua,
+    deviceId,
+    recognized,
+    status: "pending",
+    createdAt: Date.now(),
+  };
+  await env.AUTH.put(`testlogin:${id}`, JSON.stringify(record), { expirationTtl: 600 });
+  const where = [ip, country, city].filter(Boolean).join(" · ");
+  const when = new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  await discordDmComponents(
+    env,
+    approver,
+    [
+      "**VAULT test sign-in**",
+      "Someone is trying to sign in with the test account.",
+      "",
+      `Username: \`${username}\``,
+      `From: ${where}`,
+      `Device: ${ua}`,
+      `Recognized: ${recognized ? "yes — this device or IP was approved before" : "no — new device / IP"}`,
+      `Time: ${when}`,
+      "",
+      "Allow or deny this sign-in.",
+    ].join("\n"),
+    [{
+      type: 1,
+      components: [
+        { type: 2, style: 3, label: "Allow", custom_id: `test_login:approve:${id}` },
+        { type: 2, style: 4, label: "Deny", custom_id: `test_login:deny:${id}` },
+      ],
+    }]
+  );
+  ctxEnsureTestCommand(env);
+  return json({ testLogin: true, approvalId: id, displayName: "VAULT test" });
+}
+
+function ctxEnsureTestCommand(env) {
+  ensureTestCommand(env).catch(() => {});
+}
+
+async function testLoginStatus(url, env) {
+  const id = url.searchParams.get("id");
+  if (!id) return json({ status: "expired" });
+  const row = await env.AUTH.get(`testlogin:${id}`, "json");
+  if (!row) return json({ status: "expired" });
+  if (row.status === "approved" && row.token) {
+    const citizen = await loadCitizen(env, row.citizenUsername);
+    return json({ status: "approved", token: row.token, citizen: citizen ? publicCitizen(citizen) : null });
+  }
+  return json({ status: row.status });
+}
+
+async function processTestLoginDecision(env, interaction, action, approvalId) {
+  const appId = interaction.application_id;
+  const token = interaction.token;
+  const userId = String(interaction.user?.id || interaction.member?.user?.id || "");
+  const edit = async (content) => {
+    await fetch(`https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content }),
+    });
+  };
+  try {
+    const approver = await approverDiscordId(env);
+    if (!approver || userId !== approver) return edit("Only the VAULT owner can approve a test sign-in.");
+    const row = await env.AUTH.get(`testlogin:${approvalId}`, "json");
+    if (!row) return edit("This sign-in request expired.");
+    if (row.status !== "pending") return edit("This sign-in was already decided.");
+    if (action === "deny") {
+      row.status = "denied";
+      await env.AUTH.put(`testlogin:${approvalId}`, JSON.stringify(row), { expirationTtl: 600 });
+      return edit("Denied. The test sign-in was rejected.");
+    }
+    const citizen = await ensureTestCitizen(env);
+    const sessionToken = crypto.randomUUID();
+    await env.AUTH.put(`activeSession:${citizen.citizen.username}`, sessionToken, { expirationTtl: 72 * 3600 });
+    await env.AUTH.put(
+      `session:${sessionToken}`,
+      JSON.stringify({
+        discordUsername: citizen.citizen.username,
+        uuid: citizen.citizen.uuid,
+        epoch: 2,
+        testAccount: true,
+        exp: Date.now() + 72 * 3600 * 1000,
+      }),
+      { expirationTtl: 72 * 3600 }
+    );
+    row.status = "approved";
+    row.token = sessionToken;
+    await env.AUTH.put(`testlogin:${approvalId}`, JSON.stringify(row), { expirationTtl: 600 });
+    if (row.deviceId || row.ip) await env.AUTH.put(`testseen:${row.deviceId || row.ip}`, "1");
+    return edit(`Allowed. ${row.ip} can enter the test account.`);
+  } catch (e) {
+    console.error(e);
+    try { await edit("Could not record that decision."); } catch (_) {}
+  }
+}
+
+async function slashTestUser(env, interaction) {
+  const userId = String(interaction.member?.user?.id || interaction.user?.id || "");
+  const approver = await approverDiscordId(env);
+  if (!approver || userId !== approver) return ephemeral("This command is only for the VAULT owner.");
+  const next = await regenerateTestUsername(env);
+  return ephemeral(`Test username regenerated with a physics-seeded 32-character value.\n\nNew username:\n\`${next.username}\`\n\nThe previous username no longer signs in.`);
 }
 
 async function challengeStatus(url, env) {
@@ -483,11 +764,17 @@ async function handleDiscordInteraction(request, env, ctx) {
       ctx.waitUntil(processSelectBoard(env, interaction));
       return Response.json({ type: 5, data: { flags: 64 } });
     }
+    if (name === "testuser") return slashTestUser(env, interaction);
     return Response.json({ type: 4, data: { content: "Unknown command.", flags: 64 } });
   }
 
   if (interaction.type === 3) {
     const customId = interaction.data?.custom_id || "";
+    if (customId.startsWith("test_login:")) {
+      const [, action, approvalId] = customId.split(":");
+      ctx.waitUntil(processTestLoginDecision(env, interaction, action, approvalId));
+      return Response.json({ type: 4, data: { content: "Recording your decision…", flags: 64 } });
+    }
     if (!customId.startsWith("auth_pick:")) {
       return Response.json({ type: 4, data: { content: "Unknown button." } });
     }
@@ -647,6 +934,11 @@ async function registerSlashCommands(env) {
       options: [
         { name: "user", description: "Citizen whose record to scrub", type: 6, required: true },
       ],
+    },
+    {
+      name: "testuser",
+      description: "Regenerate the VAULT test username. Owner only.",
+      type: 1,
     },
     {
       name: "selectboard",
@@ -874,6 +1166,7 @@ async function slashPay(env, interaction) {
   const to = await citizenByDiscordId(env, toId);
   if (!from) return ephemeral("You do not have a VAULT citizen account.");
   if (!to) return ephemeral("That person does not have a VAULT citizen account.");
+  if (from.testAccount || to.testAccount) return ephemeral("The test account cannot pay or receive money.");
   if (Number(from.balance || 0) < amount) return ephemeral("Insufficient vault balance.");
   from.balance = Math.round((Number(from.balance || 0) - amount) * 100) / 100;
   to.balance = Math.round((Number(to.balance || 0) + amount) * 100) / 100;
