@@ -245,6 +245,75 @@ function coOwnerNames(co) {
     .filter(Boolean);
 }
 
+
+function rosterMembership(co, uname) {
+  const u = String(uname || "").toLowerCase();
+  if (!u || !co) return null;
+  for (const dept of co.departments || []) {
+    for (const role of dept.roles || dept.jobs || []) {
+      for (const m of role.members || role.assignees || []) {
+        const names = [m?.username, m?.handle, m?.name, m?.displayName]
+          .map((n) => String(n || "").toLowerCase())
+          .filter(Boolean);
+        if (names.includes(u)) {
+          return {
+            role: role.role || role.name || "Worker",
+            department: dept.name || "General",
+            salary: Number(role.salary || 0) || 0,
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function collectRosterMembers(co) {
+  const out = [];
+  const seen = new Set();
+  for (const dept of co?.departments || []) {
+    for (const role of dept.roles || dept.jobs || []) {
+      for (const m of role.members || role.assignees || []) {
+        const username = String(m?.username || m?.handle || "").toLowerCase();
+        if (!username || seen.has(username)) continue;
+        seen.add(username);
+        out.push({
+          username,
+          role: role.role || role.name || "Worker",
+          department: dept.name || "General",
+          salary: Number(role.salary || 0) || 0,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+async function syncRosterToCitizens(env, co) {
+  for (const m of collectRosterMembers(co)) {
+    const citizen = await loadCitizen(env, m.username);
+    if (!citizen) continue;
+    citizen.gigs = Array.isArray(citizen.gigs) ? citizen.gigs : [];
+    const existing = citizen.gigs.find((g) => g.companyId === co.id);
+    if (existing) {
+      existing.role = m.role;
+      existing.department = m.department;
+      existing.salary = m.salary;
+      existing.company = co.name;
+    } else {
+      citizen.gigs.push({
+        companyId: co.id,
+        company: co.name,
+        role: m.role,
+        department: m.department,
+        salary: m.salary,
+        href: "worker-overview.html?id=" + encodeURIComponent(co.id),
+      });
+    }
+    await saveCitizen(env, citizen);
+  }
+}
+
 function isCoOwnerOf(co, uname) {
   const u = String(uname || "").toLowerCase();
   if (!u) return false;
@@ -426,17 +495,24 @@ async function meGigs(request, env) {
   }
   const dir = (await env.AUTH.get("directory:companies", "json")) || [];
   const uname = String(s.session.discordUsername || "").toLowerCase();
-  for (const co of dir) {
+  const companies = Array.isArray(dir) ? dir : [];
+  for (const co of companies) {
     if (!co?.id) continue;
     if (items.some((g) => g.companyId === co.id)) continue;
-    const owner = String(co.owner || "").toLowerCase() === uname;
-    const coOwn = isCoOwnerOf(co, uname);
-    if (!owner && !coOwn) continue;
+    const full = (await env.AUTH.get(`company:${co.id}`, "json")) || co;
+    const owner = String(full.owner || co.owner || "").toLowerCase() === uname;
+    const coOwn = isCoOwnerOf(full, uname);
+    const hit = rosterMembership(full, uname);
+    if (!owner && !coOwn && !hit) continue;
     items.push({
       companyId: co.id,
-      company: co.name,
-      role: owner ? "Owner" : "Co-owner",
-      href: "owner-overview.html?id=" + encodeURIComponent(co.id),
+      company: full.name || co.name,
+      role: owner ? "Owner" : coOwn ? "Co-owner" : hit.role,
+      department: hit?.department,
+      salary: hit?.salary,
+      href: (owner || coOwn)
+        ? "owner-overview.html?id=" + encodeURIComponent(co.id)
+        : "worker-overview.html?id=" + encodeURIComponent(co.id),
     });
   }
   return json({ items });
@@ -730,9 +806,15 @@ async function meCompanies(request, env) {
   for (const g of citizen?.gigs || []) if (g.companyId) await push(g.companyId, g.role || "member");
 
   const dir = (await env.AUTH.get("directory:companies", "json")) || [];
-  for (const co of dir) {
+  const companies = Array.isArray(dir) ? dir : [];
+  for (const co of companies) {
     if (String(co.owner || "").toLowerCase() === uname) await push(co.id, "owner");
     else if (isCoOwnerOf(co, uname)) await push(co.id, "co-owner");
+    else {
+      const full = (await env.AUTH.get(`company:${co.id}`, "json")) || co;
+      const hit = rosterMembership(full, uname);
+      if (hit) await push(co.id, hit.role);
+    }
   }
   return json({ items });
 }
@@ -1484,6 +1566,7 @@ async function updateCompanyStructure(request, env, id) {
   if (logo.startsWith("data:image/") && logo.length < 400000) co.logo = logo;
   if (body.logo === "") delete co.logo;
   await saveCompanyRecord(env, co);
+  await syncRosterToCitizens(env, co);
   return json({ ok: true, company: { id: co.id, departments: co.departments, logo: co.logo || "" } });
 }
 
