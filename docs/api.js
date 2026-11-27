@@ -384,8 +384,11 @@ window.VV_openChangelog = async function () {
 };
 
 
-window.VV_signOut = function (e) {
+window.VV_signOut = async function (e) {
   if (e && e.preventDefault) e.preventDefault();
+  try {
+    if (window.VV_WORKER && VV_WORKER.getToken()) await VV_WORKER.authPost('/auth/logout', {});
+  } catch (_) {}
   try { if (window.VV_WORKER && VV_WORKER.clearAuth) VV_WORKER.clearAuth(); } catch (_) {}
   window.location.href = 'index.html';
 };
