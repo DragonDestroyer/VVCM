@@ -162,6 +162,21 @@
         </button>
       </div>
 
+      <div id="step-test" class="hidden">
+        <h2 class="text-xl font-semibold mb-1">Waiting for admin approval</h2>
+        <p class="text-sm text-white/50 mb-4">
+          This is the VAULT test account. A sign-in request was sent to the owner in Discord. This page will continue when they allow it.
+        </p>
+        <div class="bg-vv-blue-950/80 border border-vv-green-500/30 rounded-2xl py-8 px-4 text-center mb-4">
+          <div class="text-xs text-white/40 uppercase tracking-wider mb-2">Status</div>
+          <div id="test-wait-status" class="text-lg font-medium text-vv-green-400">Waiting…</div>
+        </div>
+        <p class="text-xs text-white/35 text-center mb-4">The test account cannot pay or receive money.</p>
+        <button type="button" id="btn-back-from-test" class="w-full text-sm text-white/40 hover:text-white/70 py-2">
+          Use a different account
+        </button>
+      </div>
+
       <!-- kept for compatibility; unused -->
       <div id="step-verify" class="hidden"></div>
       <span id="verify-as" class="hidden"></span>
@@ -204,6 +219,8 @@
           challengeId: r.data?.challengeId,
           correctNumber: r.data?.correctNumber,
           displayName: r.data?.displayName || discordUsername,
+          testLogin: r.data?.testLogin === true,
+          approvalId: r.data?.approvalId,
         };
       },
 
@@ -230,11 +247,13 @@
     const modal = document.getElementById('signin-modal');
     const stepIdentify = document.getElementById('step-identify');
     const stepChallenge = document.getElementById('step-challenge');
+    const stepTest = document.getElementById('step-test');
     const stepVerify = document.getElementById('step-verify');
 
     function showStep(name) {
       stepIdentify.classList.toggle('hidden', name !== 'identify');
       stepChallenge.classList.toggle('hidden', name !== 'challenge');
+      stepTest.classList.toggle('hidden', name !== 'test');
       stepVerify.classList.toggle('hidden', name !== 'verify');
     }
 
@@ -261,6 +280,30 @@
       challengeId = '';
       stopPoll();
       document.getElementById('btn-to-code').classList.add('hidden');
+    }
+
+    function startTestPoll(approvalId) {
+      stopPoll();
+      const statusEl = document.getElementById('test-wait-status');
+      pollTimer = setInterval(async () => {
+        const st = await VV_AUTH.testStatus(approvalId);
+        if (!st.ok) return;
+        const status = st.data && st.data.status;
+        if (status === 'approved' && st.data.token) {
+          stopPoll();
+          statusEl.textContent = 'Approved. Entering…';
+          try { VV_WORKER.setAuth(st.data.token, st.data.citizen); } catch (_) {}
+          window.location.href = 'dashboard.html';
+        } else if (status === 'denied') {
+          stopPoll();
+          statusEl.textContent = 'Denied by admin.';
+          statusEl.className = 'text-lg font-medium text-red-400';
+        } else if (status === 'expired') {
+          stopPoll();
+          statusEl.textContent = 'Request expired. Start again.';
+          statusEl.className = 'text-lg font-medium text-amber-300';
+        }
+      }, 2000);
     }
 
     function startChallengePoll() {
@@ -327,6 +370,12 @@
           status.className = 'mt-3 text-sm text-red-400';
           return;
         }
+        if (ch.testLogin) {
+          pendingUsername = username;
+          showStep('test');
+          startTestPoll(ch.approvalId);
+          return;
+        }
 
         pendingUsername = username;
         challengeId = ch.challengeId || '';
@@ -354,6 +403,10 @@
     });
 
     document.getElementById('btn-back-from-challenge').addEventListener('click', () => {
+      stopPoll();
+      showStep('identify');
+    });
+    document.getElementById('btn-back-from-test').addEventListener('click', () => {
       stopPoll();
       showStep('identify');
     });
