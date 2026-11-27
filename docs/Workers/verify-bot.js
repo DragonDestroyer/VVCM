@@ -19,6 +19,7 @@ export default {
     if (request.method === "OPTIONS") {
       return cors(env, new Response(null, { status: 204 }));
     }
+    if (env.DISCORD_GUILD_ID) ctx.waitUntil(env.AUTH.put("config:guildId", String(env.DISCORD_GUILD_ID)));
     try {
       if (url.pathname === "/discord/interactions" && request.method === "POST") {
         return await handleDiscordInteraction(request, env, ctx);
@@ -50,6 +51,9 @@ export default {
       if (url.pathname === "/auth/verify" && request.method === "POST") {
         return cors(env, await verify(request, env));
       }
+      if (url.pathname === "/auth/logout" && request.method === "POST") {
+        return cors(env, await logout(request, env));
+      }
       if (url.pathname === "/me" && request.method === "GET") {
         return cors(env, await me(request, env));
       }
@@ -72,6 +76,7 @@ export default {
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(settleSelectBoard(env));
+    ctx.waitUntil(syncMayors(env));
   },
 };
 
@@ -376,6 +381,41 @@ async function ensureTestCommand(env) {
       type: 1,
     }),
   }).catch(() => {});
+}
+
+
+async function logout(request, env) {
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ ok: true });
+  await env.AUTH.delete(`session:${s.token}`);
+  const uname = String(s.session.discordUsername || "").toLowerCase();
+  const active = uname ? await env.AUTH.get(`activeSession:${uname}`) : "";
+  if (active && active === s.token) await env.AUTH.delete(`activeSession:${uname}`);
+  return json({ ok: true });
+}
+
+const MAYOR_ROLE_ID = "1460666062981824643";
+async function syncMayors(env) {
+  if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) return;
+  await env.AUTH.put("config:guildId", String(env.DISCORD_GUILD_ID));
+  const dir = (await env.AUTH.get("directory:citizens", "json")) || [];
+  const ids = [];
+  for (const row of Array.isArray(dir) ? dir : []) {
+    const username = String(row.username || row.handle || "").toLowerCase();
+    if (!username) continue;
+    const citizen = await loadCitizen(env, username);
+    const id = String(citizen?.discordId || "");
+    if (!/^\d{17,20}$/.test(id)) continue;
+    const res = await fetch(`https://discord.com/api/v10/guilds/${env.DISCORD_GUILD_ID}/members/${id}`, {
+      headers: { Authorization: `Bot ${String(env.DISCORD_BOT_TOKEN).trim()}` },
+    });
+    if (!res.ok) continue;
+    const member = await res.json().catch(() => ({}));
+    const has = Array.isArray(member.roles) && member.roles.map(String).includes(MAYOR_ROLE_ID);
+    await env.AUTH.put(`mayor:${id}`, has ? "1" : "0", { expirationTtl: 3600 });
+    if (has) ids.push(id);
+  }
+  await env.AUTH.put("directory:mayors", JSON.stringify(ids));
 }
 
 async function lookup(request, env) {
