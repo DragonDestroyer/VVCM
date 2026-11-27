@@ -371,3 +371,10 @@ window.VV_openChangelog = async function () {
     body.innerHTML = '<p class="text-red-400 text-sm">' + (e.message || 'Failed to load changelog') + '</p>';
   }
 };
+
+
+window.VV_signOut = function (e) {
+  if (e && e.preventDefault) e.preventDefault();
+  try { if (window.VV_WORKER && VV_WORKER.clearAuth) VV_WORKER.clearAuth(); } catch (_) {}
+  window.location.href = 'index.html';
+};
