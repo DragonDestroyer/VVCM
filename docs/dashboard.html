@@ -239,6 +239,11 @@
         <p id="pending-company-note" class="hidden text-sm text-amber-300/90 text-center"></p>
 
         <section class="bg-vv-blue-900/60 border border-white/10 rounded-2xl p-5">
+          <h3 class="text-sm font-medium text-white/50 uppercase tracking-wider mb-3">Hiring</h3>
+          <div id="hiring-list" class="space-y-2 text-sm text-white/40">Loading hiring companies…</div>
+        </section>
+
+        <section class="bg-vv-blue-900/60 border border-white/10 rounded-2xl p-5">
           <h3 class="text-sm font-medium text-white/50 uppercase tracking-wider mb-3">Apply to a company</h3>
           <div class="grid sm:grid-cols-2 gap-3">
             <div>
@@ -469,12 +474,11 @@
       const gigs = (me && (me.gigs || me.companies)) || [];
       return Array.isArray(gigs) && gigs.length > 0;
     }
-    function applyEmploymentGate(employed) {
-      ['tab-account','tab-companies','tab-pay'].forEach(id => {
+    function applyEmploymentGate() {
+      ['tab-account','tab-companies','tab-pay','tab-banking'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.classList.toggle('hidden', !employed);
+        if (el) el.classList.remove('hidden');
       });
-      if (!employed) showPanel('banking');
     }
     async function loadBanking() {
       const ratesRes = await VV_WORKER.get('/bank/rates');
@@ -1342,11 +1346,30 @@
       };
 
 
+      function renderHiring(items) {
+        const box = document.getElementById('hiring-list');
+        if (!box) return;
+        const hiring = (items || []).filter(c => Array.isArray(c.openings) && c.openings.length);
+        if (!hiring.length) {
+          box.innerHTML = '<p class="text-white/40">No companies are hiring right now.</p>';
+          return;
+        }
+        box.innerHTML = hiring.map(c => {
+          const roles = c.openings.map(o => `${o.title} · ${o.open} open${o.salary ? ' · ' + o.salary + '/h' : ''}`).join('<br>');
+          return `<div class="bg-vv-blue-950/50 border border-white/10 rounded-xl p-3">
+            <div class="font-medium text-white">${c.name || 'Company'}</div>
+            <div class="text-xs text-white/45 mt-1">${c.description || ''}</div>
+            <div class="text-xs text-vv-green-400 mt-2">${roles}</div>
+          </div>`;
+        }).join('');
+      }
+
       async function fillApplyCompanies() {
         const sel = document.getElementById('apply-company-id');
         if (!sel) return;
         const res = await VV_WORKER.get('/companies');
         const items = (res.ok && res.data && Array.isArray(res.data.items)) ? res.data.items : [];
+        renderHiring(items);
         const mineIds = new Set();
         try {
           const mine = await VV_WORKER.get('/me/companies');
@@ -1354,7 +1377,8 @@
             mine.data.items.forEach(c => { if (c.id) mineIds.add(c.id); });
           }
         } catch (_) {}
-        const opts = items.filter(c => c.id && !mineIds.has(c.id));
+        const hiring = items.filter(c => c.id && !mineIds.has(c.id) && Array.isArray(c.openings) && c.openings.length);
+        const opts = hiring.length ? hiring : items.filter(c => c.id && !mineIds.has(c.id));
         sel.innerHTML = '<option value="">Select a company…</option>' +
           (opts.length
             ? opts.map(c => `<option value="${c.id}">${c.name || 'Company'}</option>`).join('')
@@ -1459,9 +1483,7 @@
       }
       try { await fillApplyCompanies(); } catch (e) { console.warn('apply companies', e); }
       try {
-        const known = Boolean((gigs && gigs.ok) || (mine && mine.ok));
-        const employed = !known || glist.length > 0;
-        applyEmploymentGate(employed);
+        applyEmploymentGate();
         await loadBanking();
       } catch (e) { console.warn('banking', e); }
 
