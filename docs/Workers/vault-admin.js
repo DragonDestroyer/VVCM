@@ -266,7 +266,7 @@ function cors(env, res) {
   const headers = new Headers(res.headers);
   headers.set("Access-Control-Allow-Origin", origin);
   headers.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Vault-Device");
   return new Response(res.body, { status: res.status, headers });
 }
 
