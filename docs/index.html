@@ -190,6 +190,13 @@
   </footer>
 
   <script>
+    try {
+      localStorage.removeItem('vv_token');
+      localStorage.removeItem('vv_token_exp');
+      localStorage.removeItem('vv_citizen');
+      sessionStorage.removeItem('vv_token');
+      sessionStorage.removeItem('vv_citizen');
+    } catch (_) {}
     /**
      * Sign-in flow (Worker + Discord bot)
      *
