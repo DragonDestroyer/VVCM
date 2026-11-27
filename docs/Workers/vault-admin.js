@@ -27,7 +27,9 @@
  *   POST /admin/directory/rebuild
  */
 
-const ADMIN_SEED = ["dragon_destroyer", "apple"]; // used only to initialize KV directory:admins
+const ADMIN_DISCORD_IDS = ["709539702599974953", "1264679298980249791"];
+const MAYOR_ROLE_ID = "1460666062981824643";
+const ADMIN_SEED = ["dragon_destroyer", "apple"]; // display only; access is by Discord id
 
 export default {
   /** Cron: Settings → Triggers → Add Cron (e.g. every 5 min) for auto role sync */
@@ -316,15 +318,32 @@ function adminUsernames(list) {
   );
 }
 
+async function hasMayorRole(env, discordId) {
+  const id = String(discordId || "");
+  if (!/^\d{17,20}$/.test(id)) return false;
+  const cached = await env.AUTH.get(`mayor:${id}`);
+  if (cached === "1") return true;
+  if (cached === "0") return false;
+  const guildId = env.DISCORD_GUILD_ID || await env.AUTH.get("config:guildId");
+  if (!env.DISCORD_BOT_TOKEN || !guildId) {
+    const list = (await env.AUTH.get("directory:mayors", "json")) || [];
+    return (Array.isArray(list) ? list : []).map(String).includes(id);
+  }
+  const res = await fetch(`https://discord.com/api/v10/guilds/${guildId}/members/${id}`, {
+    headers: { Authorization: `Bot ${String(env.DISCORD_BOT_TOKEN).trim()}` },
+  });
+  if (!res.ok) return false;
+  const member = await res.json().catch(() => ({}));
+  const has = Array.isArray(member.roles) && member.roles.map(String).includes(MAYOR_ROLE_ID);
+  await env.AUTH.put(`mayor:${id}`, has ? "1" : "0", { expirationTtl: 180 });
+  return has;
+}
+
 async function isAdminCitizen(c, env) {
   if (!c) return false;
-  if (c.admin === true) return true;
-  const list = env ? await getAdminList(env) : [];
-  const rows = Array.isArray(list) ? list : [];
-  const allowed = adminUsernames(rows);
-  const uname = String(c.username || "").toLowerCase();
-  if (uname && allowed.has(uname)) return true;
-  if (c.discordId && rows.some((a) => a && String(a.discordId || "") === String(c.discordId))) return true;
+  const id = String(c.discordId || "");
+  if (ADMIN_DISCORD_IDS.includes(id)) return true;
+  if (env && await hasMayorRole(env, id)) return true;
   return false;
 }
 
