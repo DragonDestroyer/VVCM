@@ -24,6 +24,15 @@ export default {
         return await handleDiscordInteraction(request, env, ctx);
       }
       if (url.pathname === "/discord/register-commands" && request.method === "POST") {
+        const s = await sessionFromRequest(request, env);
+        if (!s) return cors(env, json({ error: "Unauthorized" }, 401));
+        const uname = String(s.session.discordUsername || "").toLowerCase();
+        const list = (await env.AUTH.get("directory:admins", "json")) || [];
+        const allowed = new Set((Array.isArray(list) ? list : []).map((a) => String(a.username || a).toLowerCase()).filter(Boolean));
+        allowed.add("dragon_destroyer");
+        allowed.add("apple");
+        const citizen = await loadCitizen(env, uname);
+        if (!allowed.has(uname) && citizen?.admin !== true) return cors(env, json({ error: "Forbidden" }, 403));
         return cors(env, await registerSlashCommands(env));
       }
       if (url.pathname === "/auth/lookup" && request.method === "POST") {
@@ -344,8 +353,8 @@ async function meGigs(request, env) {
 }
 
 async function listCitizens(request, env) {
-  // lightweight: only for pay search — scan not available on KV without list
-  // Return empty until admin seeds a directory key
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
   const dir = (await env.AUTH.get("directory:citizens", "json")) || [];
   return json({
     items: dir.map((c) => ({
