@@ -902,8 +902,11 @@ async function registerSlashCommands(env) {
     },
     {
       name: "syncmembers",
-      description: "Scan this server and create VAULT accounts for everyone with the citizen role.",
+      description: "Create VAULT accounts only for recent joins who do not already have one.",
       type: 1,
+      options: [
+        { name: "days", description: "How recently they must have joined. Default 7.", type: 4, required: false },
+      ],
     },
     {
       name: "pay",
@@ -1065,12 +1068,16 @@ async function processSyncMembers(env, interaction) {
     if (!guildId) return edit("This command must be used inside the VidiaVille server.");
     if (!env.DISCORD_BOT_TOKEN) return edit("Bot token is not configured on the worker.");
 
-    const result = await syncGuildRoleToCitizens(env, guildId, roleId);
+    const days = Math.max(1, Math.min(30, Number(slashOpt(interaction, "days") || 7)));
+    const result = await syncGuildRoleToCitizens(env, guildId, roleId, days);
     await edit(
       `VAULT sync complete.\n` +
         `Role \`${roleId}\`\n` +
-        `Matched **${result.matched}** members\n` +
+        `Recent window: **${days}** day(s)\n` +
+        `Matched **${result.matched}** members with the role\n` +
         `Created **${result.created}** new accounts\n` +
+        `Skipped **${result.skippedExisting}** who already had an account\n` +
+        `Skipped **${result.skippedOld}** who joined before the window\n` +
         `Updated **${result.updated}** existing accounts\n` +
         `Directory size: **${result.totalDirectory}**`
     );
@@ -1079,7 +1086,7 @@ async function processSyncMembers(env, interaction) {
   }
 }
 
-async function syncGuildRoleToCitizens(env, guildId, roleId) {
+async function syncGuildRoleToCitizens(env, guildId, roleId, recentDays = 7) {
   const members = [];
   let after = "0";
   for (let page = 0; page < 50; page++) {
@@ -1104,6 +1111,9 @@ async function syncGuildRoleToCitizens(env, guildId, roleId) {
 
   let created = 0;
   let updated = 0;
+  let skippedExisting = 0;
+  let skippedOld = 0;
+  const cutoff = Date.now() - Number(recentDays) * 24 * 60 * 60 * 1000;
   const dir = (await env.AUTH.get("directory:citizens", "json")) || [];
   const dirMap = new Map(dir.map((c) => [String(c.username || "").toLowerCase(), c]));
 
@@ -1112,7 +1122,22 @@ async function syncGuildRoleToCitizens(env, guildId, roleId) {
     const username = String(u.username || "").toLowerCase();
     if (!username) continue;
     let citizen = (await env.AUTH.get(`citizen:${username}`, "json")) || null;
-    if (!citizen) {
+    if (!citizen) citizen = await citizenByDiscordId(env, u.id);
+    if (citizen) {
+      citizen.discordId = String(u.id);
+      citizen.displayName = m.nick || u.global_name || u.username || citizen.displayName;
+      citizen.guildNick = m.nick || citizen.guildNick || "";
+      citizen.handle = u.username || citizen.handle;
+      if (!citizen.uuid) citizen.uuid = crypto.randomUUID();
+      if (typeof citizen.balance !== "number") citizen.balance = 0;
+      updated++;
+      skippedExisting++;
+    } else {
+      const joined = Date.parse(m.joined_at || "");
+      if (!joined || joined < cutoff) {
+        skippedOld++;
+        continue;
+      }
       citizen = {
         username,
         discordId: String(u.id),
@@ -1122,24 +1147,19 @@ async function syncGuildRoleToCitizens(env, guildId, roleId) {
         balance: 0,
         uuid: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
+        joinedAt: m.joined_at,
         source: "syncmembers",
         gigs: [],
         companies: [],
       };
       created++;
-    } else {
-      citizen.discordId = String(u.id);
-      citizen.displayName = m.nick || u.global_name || u.username || citizen.displayName;
-      citizen.guildNick = m.nick || citizen.guildNick || "";
-      citizen.handle = u.username || citizen.handle;
-      if (!citizen.uuid) citizen.uuid = crypto.randomUUID();
-      if (typeof citizen.balance !== "number") citizen.balance = 0;
-      updated++;
     }
-    await env.AUTH.put(`citizen:${username}`, JSON.stringify(citizen));
-    if (citizen.uuid) await env.AUTH.put(`uuid:${citizen.uuid}`, username);
-    dirMap.set(username, {
-      username,
+    const keyName = String(citizen.username || username).toLowerCase();
+    await env.AUTH.put(`citizen:${keyName}`, JSON.stringify(citizen));
+    if (citizen.uuid) await env.AUTH.put(`uuid:${citizen.uuid}`, keyName);
+    if (citizen.discordId) await env.AUTH.put(`discord:${citizen.discordId}`, keyName);
+    dirMap.set(keyName, {
+      username: keyName,
       displayName: citizen.displayName,
       uuid: citizen.uuid,
       balance: citizen.balance ?? 0,
@@ -1160,9 +1180,12 @@ async function syncGuildRoleToCitizens(env, guildId, roleId) {
       matched: withRole.length,
       created,
       updated,
+      skippedExisting,
+      skippedOld,
+      recentDays,
     })
   );
-  return { ok: true, matched: withRole.length, created, updated, totalDirectory: newDir.length };
+  return { ok: true, matched: withRole.length, created, updated, skippedExisting, skippedOld, totalDirectory: newDir.length };
 }
 
 function slashOpt(interaction, name) {
@@ -1592,7 +1615,7 @@ const HELP = {
     ["/scrub user", "Remove the criminal role."],
     ["/selectboard start", "Clear the board and open a poll. Top 6 are seated."],
     ["/selectboard close", "Close the current poll and seat the winners."],
-    ["/syncmembers", "Create VAULT accounts for everyone with the citizen role."],
+    ["/syncmembers", "Create accounts only for people who joined recently and do not already have one."],
   ],
 };
 
