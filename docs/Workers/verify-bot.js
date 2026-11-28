@@ -1075,7 +1075,7 @@ async function processSyncMembers(env, interaction) {
         `Role \`${roleId}\`\n` +
         `Recent window: **${days}** day(s)\n` +
         `Matched **${result.matched}** members with the role\n` +
-        `Created **${result.created}** new accounts\n` +
+        `Created **${result.created}** new accounts (Ꝟ1,000 bonus each)\n` +
         `Skipped **${result.skippedExisting}** who already had an account\n` +
         `Skipped **${result.skippedOld}** who joined before the window\n` +
         `Updated **${result.updated}** existing accounts\n` +
@@ -1144,7 +1144,8 @@ async function syncGuildRoleToCitizens(env, guildId, roleId, recentDays = 7) {
         displayName: m.nick || u.global_name || u.username,
         guildNick: m.nick || "",
         handle: u.username,
-        balance: 0,
+        balance: 1000,
+        signupBonus: 1000,
         uuid: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
         joinedAt: m.joined_at,
@@ -1152,6 +1153,11 @@ async function syncGuildRoleToCitizens(env, guildId, roleId, recentDays = 7) {
         gigs: [],
         companies: [],
       };
+      await appendTx(env, citizen.uuid, {
+        type: "signup_bonus",
+        label: "Account creation bonus",
+        amount: 1000,
+      });
       created++;
     }
     const keyName = String(citizen.username || username).toLowerCase();
