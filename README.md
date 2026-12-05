@@ -11,17 +11,20 @@ Hosted via **Cloudflare Pages**, source managed in **GitHub**.
 |------|------|
 | `index.html` | Homepage |
 | `dashboard.html` | Citizen dashboard (Account / Companies / Pay + Create Company) |
-| `owner-overview.html` | Company owner view (Riverfront Café template) |
-| `worker-overview.html` | Company worker view (Vidia Motors template) |
+| `contract=overview` | Contract view for both contracter and contractee |
+| `owner-overview.html` | Company owner view (Shows a company you own if applicable) |
+| `worker-overview.html` | Company worker view (Shows a company you work at if applicable) |
+| `overlord-dashboard.html` | Backend access page for direct KV storage editing and viewing |
 
 ## Design
 
-- Address users as **citizens**
+- Users: **citizens**
 - Currency: **Vidiadollars**
 
 ## Functions
 
-- Scheduled payment
+- Weekly payments (set to automatic by default)
 - Custom company creation
 - Peer to peer transactions
 - Company to company contracts
+- Bank account system
