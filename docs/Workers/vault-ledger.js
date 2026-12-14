@@ -118,6 +118,13 @@ export default {
         const id = url.pathname.slice("/companies/".length, -"/structure".length);
         return cors(env, await updateCompanyStructure(request, env, id));
       }
+      if (url.pathname.startsWith("/companies/") && url.pathname.endsWith("/payroll-mode") && request.method === "POST") {
+        const id = url.pathname.slice("/companies/".length, -"/payroll-mode".length);
+        return cors(env, await setPayrollMode(request, env, id));
+      }
+      if (url.pathname === "/me/payroll-notices" && request.method === "GET") {
+        return cors(env, await payrollNotices(request, env));
+      }
       if (url.pathname.startsWith("/companies/") && url.pathname.endsWith("/gov-request") && request.method === "POST") {
         const id = url.pathname.slice("/companies/".length, -"/gov-request".length);
         return cors(env, await createGovRequest(request, env, id));
@@ -1776,6 +1783,53 @@ async function myPendingCompanyApp(request, env) {
 }
 
 
+
+function walkCompanyRoles(co, fn) {
+  for (const dept of co?.departments || []) {
+    walkRoles(dept.roles || dept.jobs || [], (role) => fn(role, dept));
+  }
+}
+
+async function payrollNotices(request, env) {
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
+  const uname = String(s.session.discordUsername || "").toLowerCase();
+  const acked = new Set((await env.AUTH.get(`payroll:notice:${uname}`, "json")) || []);
+  const dir = (await env.AUTH.get("directory:companies", "json")) || [];
+  const items = [];
+  for (const row of dir) {
+    const co = await loadCompanyRecord(env, row.id);
+    if (!co) continue;
+    const owner = String(co.owner || "").toLowerCase();
+    const cos = (co.coOwners || []).map((x) => String(x.username || x || "").toLowerCase());
+    if (owner !== uname && !cos.includes(uname)) continue;
+    if (acked.has(co.id)) continue;
+    items.push({ id: co.id, name: co.name, mode: co.payrollMode || "weekly" });
+  }
+  return json({ items });
+}
+
+async function setPayrollMode(request, env, id) {
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
+  const uname = String(s.session.discordUsername || "").toLowerCase();
+  const co = await loadCompanyRecord(env, id);
+  const gate = await assertCompanyAccess(env, co, uname, { ownerOnly: true });
+  if (gate.error) return gate.error;
+  const body = await request.json().catch(() => ({}));
+  const mode = body.mode === "reports" ? "reports" : "weekly";
+  co.payrollMode = mode;
+  walkCompanyRoles(co, (role) => {
+    role.autopay = mode === "weekly";
+  });
+  await saveCompanyRecord(env, co);
+  const key = `payroll:notice:${uname}`;
+  const acked = new Set((await env.AUTH.get(key, "json")) || []);
+  acked.add(co.id);
+  await env.AUTH.put(key, JSON.stringify([...acked]));
+  return json({ ok: true, mode, companyId: co.id });
+}
+
 async function updateCompanyStructure(request, env, id) {
   const s = await sessionFromRequest(request, env);
   if (!s) return json({ error: "Unauthorized" }, 401);
@@ -2061,6 +2115,7 @@ async function settleShiftPayroll(env) {
   for (const row of dir) {
     const co = await loadCompanyRecord(env, row.id);
     if (!co) continue;
+    if ((co.payrollMode || "weekly") !== "reports") continue;
     const items = await loadReports(env, co.id);
     let dirty = false;
     let companyDirty = false;
@@ -2228,7 +2283,8 @@ async function settleRoleAutopay(env, week) {
       const roles = [];
       walkRoles(dept.roles || dept.jobs || [], (role) => roles.push(role));
       for (const role of roles) {
-        if (!role.autopay) continue;
+        const weekly = (co.payrollMode || "weekly") !== "reports";
+        if (!weekly || role.autopay === false) continue;
         const hours = Number(role.autopayHours || 0);
         const rate = Number(role.salary ?? role.rate ?? 0);
         if (!(hours > 0) || !(rate > 0)) continue;
