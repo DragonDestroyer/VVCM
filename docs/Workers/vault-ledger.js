@@ -52,6 +52,9 @@ export default {
       if (url.pathname === "/ledger/transfer" && request.method === "POST") {
         return cors(env, await transfer(request, env));
       }
+      if (url.pathname === "/ledger/queue" && request.method === "POST") {
+        return cors(env, await applyQueue(request, env));
+      }
       if (url.pathname === "/ledger/credit" && request.method === "POST") {
         return cors(env, await credit(request, env));
       }
@@ -633,6 +636,92 @@ async function accountByUuid(request, env, uuid) {
   if (!citizen) return json({ error: "Citizen not found" }, 404);
   citizen = await ensureLedgerFields(env, citizen);
   return json(publicCitizen(citizen));
+}
+
+
+async function applyQueue(request, env) {
+  const s = await sessionFromRequest(request, env);
+  if (!s) return json({ error: "Unauthorized" }, 401);
+  const body = await request.json().catch(() => ({}));
+  const items = Array.isArray(body.items) ? body.items.slice(0, 40) : [];
+  const from = await loadCitizen(env, s.session.discordUsername);
+  if (!from) return json({ error: "Citizen not found" }, 404);
+  await ensureLedgerFields(env, from);
+  const doneKey = `queue_done:${String(from.username).toLowerCase()}`;
+  const done = new Set((await env.AUTH.get(doneKey, "json")) || []);
+  const results = [];
+  let stopped = false;
+  for (const item of items) {
+    const id = String(item.id || "");
+    const kind = String(item.kind || "");
+    const amount = Number(item.body?.amount || item.debit || 0);
+    if (!id) {
+      results.push({ id, valid: false, reason: "Missing request id." });
+      continue;
+    }
+    if (done.has(id)) {
+      results.push({ id, valid: true, reason: "Already applied. Not applied again.", code: "VAULT-DUP" });
+      continue;
+    }
+    if (kind !== "transfer") {
+      results.push({ id, valid: false, reason: "This queued action is not a payment, so it was left for its own page." });
+      continue;
+    }
+    if (stopped) {
+      results.push({ id, valid: false, reason: "Skipped because an earlier payment would have gone below zero.", code: "VAULT-NEG" });
+      continue;
+    }
+    const toUsername = String(item.body?.toUsername || item.body?.to || "").trim().toLowerCase();
+    const note = String(item.body?.note || "Queued transfer").slice(0, 120);
+    if (!toUsername || !(amount > 0)) {
+      results.push({ id, valid: false, reason: "Invalid payment. A recipient and a positive amount are required." });
+      stopped = true;
+      continue;
+    }
+    if ((from.balance || 0) < amount) {
+      results.push({
+        id,
+        valid: false,
+        reason: "Not applied. This payment would make the balance negative. Balance is " + Number(from.balance || 0) + ".",
+        code: "VAULT-NEG",
+      });
+      stopped = true;
+      continue;
+    }
+    const to = await resolveCitizen(env, toUsername);
+    if (!to) {
+      results.push({ id, valid: false, reason: "Recipient was not found." });
+      continue;
+    }
+    if (to.testAccount || from.testAccount) {
+      results.push({ id, valid: false, reason: "The test account cannot send or receive money." });
+      continue;
+    }
+    from.balance = Number(from.balance || 0) - amount;
+    to.balance = Number(to.balance || 0) + amount;
+    await saveCitizen(env, to);
+    await appendTx(env, from.uuid, {
+      type: "transfer_out",
+      label: `Transfer to ${to.displayName || to.username}`,
+      amount: -amount,
+      note,
+      counterparty: to.uuid,
+      queueId: id,
+    });
+    await appendTx(env, to.uuid, {
+      type: "transfer_in",
+      label: `Transfer from ${from.displayName || from.username}`,
+      amount,
+      note,
+      counterparty: from.uuid,
+      queueId: id,
+    });
+    done.add(id);
+    results.push({ id, valid: true, reason: "Applied.", code: "VAULT-OK" });
+  }
+  await saveCitizen(env, from);
+  await env.AUTH.put(doneKey, JSON.stringify([...done].slice(-200)));
+  return json({ results, balance: from.balance });
 }
 
 async function transfer(request, env) {
