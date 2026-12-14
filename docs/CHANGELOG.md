@@ -2,6 +2,9 @@
 
 ## V1.2 — Local queue and balance guards
 
+- Weekly autopay is now the default. Owners get a one-time warning and can switch a company back to shift reports
+
+
 - Money actions that hit a worker limit (429) or time out are stored on the device instead of being lost
 - A Pending icon sits to the right of the VAULT logo while anything is waiting
 - Clicking it opens the pending screen. Keep working uses the data already stored on the device
