@@ -1,5 +1,19 @@
 # VAULT changelog
 
+## V1.2 — Local queue and balance guards
+
+- Money actions that hit a worker limit (429) or time out are stored on the device instead of being lost
+- A Pending icon sits to the right of the VAULT logo while anything is waiting
+- Clicking it opens the pending screen. Keep working uses the data already stored on the device
+- If the tab is idle for 2 minutes, or you leave and come back, the pending screen asks you to keep the tab open
+- A short ping plays when a stored action uploads
+- If the worker does not answer, new money actions pause so the same payment cannot be sent twice
+- The device refuses a payment that would go below zero once pending payments are counted
+- The server applies a queued list in order and stops at the first payment that would go negative
+- On sign-in the device stores the account tab, account management, company previews, the first 3 gigs with their overview pages, and the pay list
+- Admins also store the city money-in-motion report
+- Overlord has a queue check button and a code lookup that explains each code in plain English
+
 ## V1.1 — UTC payday and shift reports
 
 - Workers submit a same-day UTC shift report (hours + short description)
