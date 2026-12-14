@@ -1751,7 +1751,7 @@
                 </label>
                 <button type="button" onclick="removeManageRole(${di},${ri})" class="sm:col-span-1 text-xs text-red-400">✕</button>
                 <label class="sm:col-span-4 text-xs text-white/60 flex items-center gap-2">
-                  <input type="checkbox" data-role-autopay ${r.autopay ? 'checked' : ''} /> Autopay
+                  <input type="checkbox" data-role-autopay ${r.autopay !== false ? 'checked' : ''} /> Autopay
                 </label>
                 <label class="sm:col-span-4 text-xs text-white/40 flex items-center gap-2">
                   Hours/week
@@ -1804,7 +1804,7 @@
     function addManageRole(i) {
       COMPANY.departments = collectManageStructure();
       COMPANY.departments[i].roles = COMPANY.departments[i].roles || [];
-      COMPANY.departments[i].roles.push({ role: 'New role', salary: 0, isLeader: false, members: [] });
+      COMPANY.departments[i].roles.push({ role: 'New role', salary: 0, isLeader: false, autopay: true, autopayHours: 0, members: [] });
       renderManageStructure(COMPANY);
     }
     function removeManageRole(di, ri) {
@@ -1867,6 +1867,40 @@
       status.className = 'text-xs text-vv-green-400';
     }
 
+    
+    function showPayrollNotice(company) {
+      if (document.getElementById('payroll-notice')) return;
+      const el = document.createElement('div');
+      el.id = 'payroll-notice';
+      el.className = 'fixed inset-0 z-[90] bg-black/70 flex items-center justify-center p-4';
+      el.innerHTML = `
+        <div class="max-w-md w-full bg-vv-blue-950 border border-amber-400/30 rounded-2xl p-6">
+          <h2 class="text-lg font-semibold text-amber-200">Payroll change</h2>
+          <p class="text-sm text-white/70 mt-3">Weekly autopay is now the default for ${company.name || 'this company'}. Roles pay every Friday at 00:00 UTC for the hours/week set on the roster. Shift reports are no longer required unless you switch this company back.</p>
+          <p class="text-xs text-white/40 mt-2">Set hours/week on each role or that role pays nothing. You can change this later on the roster.</p>
+          <div class="flex gap-2 mt-5">
+            <button type="button" id="payroll-keep" class="flex-1 py-2 rounded-xl bg-vv-green-500 text-vv-blue-950 font-semibold text-sm">Keep weekly autopay</button>
+            <button type="button" id="payroll-revert" class="flex-1 py-2 rounded-xl border border-white/15 text-sm">Revert to reports</button>
+          </div>
+        </div>`;
+      document.body.appendChild(el);
+      const send = async (mode) => {
+        await VV_WORKER.post('/companies/' + encodeURIComponent(company.id) + '/payroll-mode', { mode });
+        el.remove();
+        if (mode === 'reports') location.reload();
+      };
+      document.getElementById('payroll-keep').onclick = () => send('weekly');
+      document.getElementById('payroll-revert').onclick = () => send('reports');
+    }
+    async function maybePayrollNotice(company) {
+      if (!company || !company.id) return;
+      try {
+        const res = await VV_WORKER.get('/me/payroll-notices');
+        const items = (res.ok && res.data && res.data.items) || [];
+        if (items.some((c) => c.id === company.id)) showPayrollNotice(company);
+      } catch (_) {}
+    }
+
     async function loadOwnerOverview() {
       if (!window.VV_LEDGER_URL) {
         const h = document.getElementById('company-name');
@@ -1916,6 +1950,7 @@
       if (idEl) idEl.textContent = COMPANY.id || '—';
       setCompanyLogo(COMPANY.logo, COMPANY.name);
       renderManageStructure(COMPANY);
+      maybePayrollNotice(COMPANY);
       const bal = document.getElementById('company-balance');
       const pb = document.getElementById('pay-company-balance');
       if (pb) pb.textContent = moneyTxt(Number(COMPANY.balance || 0));
