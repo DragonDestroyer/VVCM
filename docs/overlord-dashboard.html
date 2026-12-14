@@ -7,7 +7,50 @@
     <link rel="icon" type="image/png" sizes="48x48" href="favicon.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.tailwindcss.com">
+    const CODEBOOK = Object.assign({
+      'VAULT-429': 'Worker rate limit reached. The action is stored on the device until the limit resets.',
+      'VAULT-408': 'The worker did not answer in time.',
+      'VAULT-NET': 'The device could not reach the worker.',
+      'VAULT-NEG': 'Not applied. It would make the balance negative.',
+      'VAULT-DUP': 'Already applied. Not applied again.',
+      'VAULT-PAUSE': 'New money actions are paused because the worker has not answered.',
+      'VAULT-QUEUE': 'Waiting on this device.',
+      'VAULT-OK': 'Accepted and applied.',
+      'VAULT-401': 'Not signed in, or the session expired.',
+      'VAULT-403': 'Signed in, but not allowed to do that.',
+      'VAULT-404': 'That record was not found.',
+      '500': 'The worker hit an error. Check the worker logs.',
+    }, (window.VV_CODES || {}));
+    const codeInput = document.getElementById('ol-code');
+    const codeOut = document.getElementById('ol-code-out');
+    const codeList = document.getElementById('ol-code-list');
+    if (codeList) {
+      codeList.innerHTML = Object.keys(CODEBOOK).map(k => '<li><span class="text-white/80">' + k + '</span> — ' + CODEBOOK[k] + '</li>').join('');
+    }
+    if (codeInput) {
+      codeInput.addEventListener('input', () => {
+        const key = codeInput.value.trim();
+        codeOut.textContent = CODEBOOK[key] || (key ? 'No explanation stored for that code.' : '');
+      });
+    }
+    const qBtn = document.getElementById('btn-queue-check');
+    if (qBtn) {
+      qBtn.onclick = async () => {
+        const out = document.getElementById('ol-queue-out');
+        let items = [];
+        try { items = JSON.parse(document.getElementById('ol-queue').value || '[]'); }
+        catch (e) { out.textContent = 'That is not valid JSON.'; return; }
+        out.textContent = 'Checking…';
+        const username = (document.getElementById('ol-queue-user')?.value || '').trim();
+        const r = await OL.req('POST', '/overlord/queue-check', { username, items, apply: true });
+        if (!r.ok) { out.textContent = r.data?.error || r.status; return; }
+        const lines = (r.data.results || []).map(x => (x.valid ? 'VALID' : 'INVALID') + ' ' + x.id + ' — ' + x.reason);
+        out.textContent = lines.join('\n') || 'No results.';
+      };
+    }
+
+  </script>
   <script>
     tailwind.config = {
       theme: {
@@ -27,6 +70,7 @@
   <style>
     body { font-family: ui-sans-serif, system-ui, sans-serif; }
   </style>
+  <script src="vv-queue.js"></script>
 </head>
 <body class="bg-vv-blue-950 text-white min-h-screen">
   <div id="login-view" class="min-h-screen flex items-center justify-center p-4">
@@ -260,6 +304,24 @@
           </button>
         </div>
         <pre id="unb-out" class="text-xs text-white/55 bg-vv-blue-950/80 rounded-xl p-4 min-h-[3rem] max-h-80 overflow-auto"></pre>
+      </section>
+
+
+      <section class="bg-vv-blue-900/60 border border-white/10 rounded-2xl p-5 space-y-4">
+        <h2 class="text-sm font-medium text-amber-200">Queue check</h2>
+        <p class="text-xs text-white/45">Runs a server-side check of a pasted queue. Valid payments are applied up to the point a balance would go negative. Invalid ones come back with a plain-English reason.</p>
+        <input id="ol-queue-user" placeholder="citizen username" class="w-full bg-vv-blue-950 border border-white/10 rounded-xl px-3 py-2 text-sm" />
+        <textarea id="ol-queue" rows="6" placeholder='[{"id":"...","kind":"transfer","body":{"toUsername":"name","amount":10}}]'
+                  class="w-full bg-vv-blue-950 border border-white/10 rounded-xl px-3 py-2 text-xs font-mono"></textarea>
+        <button id="btn-queue-check" type="button" class="bg-amber-400 hover:bg-amber-300 text-vv-blue-950 font-semibold text-sm px-4 py-2 rounded-xl">Check and apply</button>
+        <pre id="ol-queue-out" class="text-xs text-white/55 bg-vv-blue-950/80 rounded-xl p-4 min-h-[3rem]"></pre>
+      </section>
+
+      <section class="bg-vv-blue-900/60 border border-white/10 rounded-2xl p-5 space-y-3">
+        <h2 class="text-sm font-medium text-white/70">Code lookup</h2>
+        <input id="ol-code" placeholder="VAULT-429" class="w-full bg-vv-blue-950 border border-white/10 rounded-xl px-3 py-2 text-sm font-mono" />
+        <p id="ol-code-out" class="text-sm text-white/70"></p>
+        <ul id="ol-code-list" class="text-xs text-white/50 space-y-1"></ul>
       </section>
 
       <section class="bg-vv-blue-900/60 border border-white/10 rounded-2xl p-5 space-y-4">
