@@ -67,6 +67,7 @@
     }
     .job-row.dragging { opacity: 0.45; }
   </style>
+  <script src="vv-queue.js"></script>
 </head>
 <body class="vv-bg text-white min-h-full">
 
@@ -76,6 +77,9 @@
         <a href="dashboard.html" class="inline-flex items-center" title="VAULT">
           <img src="vault-logo.png" alt="VAULT" class="h-7 sm:h-8 w-auto select-none" draggable="false" />
         </a>
+        <button type="button" id="vv-pending-btn" onclick="VV_QUEUE && VV_QUEUE.showWarning()"
+                class="hidden ml-3 inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-1 text-xs text-amber-200"
+                title="Pending actions">Pending <span data-count>0</span></button>
       </div>
       <div class="flex items-center gap-3">
         <a href="administrator-dashboard.html" id="admin-panel-btn" class="hidden text-xs text-white/25 hover:text-amber-300 transition tracking-wide"
@@ -617,14 +621,27 @@
         status.classList.remove('hidden');
         return;
       }
+      if (window.VV_QUEUE) {
+        const gate = VV_QUEUE.canDebit(amount);
+        if (!gate.ok) {
+          status.textContent = gate.error;
+          status.className = 'text-sm text-center text-amber-300';
+          status.classList.remove('hidden');
+          return;
+        }
+      }
       status.textContent = 'Sending…';
       status.className = 'text-sm text-center text-white/40';
       status.classList.remove('hidden');
-      const res = await VV_WORKER.post('/ledger/transfer', {
-        toUsername: to,
-        amount,
-        note: note || 'Transfer',
-      });
+      const res = window.VV_QUEUE
+        ? await VV_QUEUE.tryMoney('/ledger/transfer', { toUsername: to, amount, note: note || 'Transfer' }, { kind: 'transfer', debit: amount, label: 'Pay ' + to })
+        : await VV_WORKER.post('/ledger/transfer', { toUsername: to, amount, note: note || 'Transfer' });
+      if (res.queued) {
+        status.textContent = res.error || 'Stored on this device. Keep the tab open.';
+        status.className = 'text-sm text-center text-amber-300';
+        if (window.VV_QUEUE) VV_QUEUE.showWarning();
+        return;
+      }
       if (!res.ok) {
         status.textContent = res.error || res.data?.error || 'Transfer failed';
         status.className = 'text-sm text-center text-red-400';
@@ -1415,7 +1432,9 @@
       if (me.ok && me.data) {
         applyUser(me.data);
         try { VV_WORKER.setAuth(null, me.data); } catch (_) {}
+        try { if (window.VV_QUEUE) VV_QUEUE.setCache({ me: me.data }); } catch (_) {}
       }
+      try { if (window.VV_QUEUE) VV_QUEUE.preload(); } catch (_) {}
 
       const act = await VV_WORKER.get('/me/activity');
       const actEl = document.getElementById('account-activity');
