@@ -71,7 +71,12 @@ export default {
         if (url.pathname === "/overlord/debug/kv" && request.method === "GET") {
           return cors(env, await overlordDebugKv(url, env));
         }
-        if (url.pathname === "/overlord/debug/sessions" && request.method === "GET") {
+              if (url.pathname === "/overlord/queue-check" && request.method === "POST") {
+        const gate = await requireOverlord(request, env);
+        if (gate.error) return cors(env, gate.error);
+        return cors(env, await overlordQueueCheck(request, env));
+      }
+      if (url.pathname === "/overlord/debug/sessions" && request.method === "GET") {
           return cors(env, await overlordDebugMeta(env));
         }
         if (url.pathname === "/overlord/citizen/set" && request.method === "POST") {
@@ -1004,6 +1009,53 @@ async function sha256hex(text) {
   const data = new TextEncoder().encode(text);
   const hash = await crypto.subtle.digest("SHA-256", data);
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+
+async function overlordQueueCheck(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const username = String(body.username || "").trim().toLowerCase();
+  const items = Array.isArray(body.items) ? body.items.slice(0, 40) : [];
+  const apply = body.apply === true;
+  const citizen = username ? await loadCitizen(env, username) : null;
+  if (!citizen) return json({ error: "Citizen not found" }, 404);
+  let balance = Number(citizen.balance || 0);
+  const results = [];
+  let stopped = false;
+  for (const item of items) {
+    const id = String(item.id || "");
+    const amount = Number(item.body?.amount || item.debit || 0);
+    const kind = String(item.kind || "transfer");
+    if (kind !== "transfer") {
+      results.push({ id, valid: false, reason: "Only payments are checked here." });
+      continue;
+    }
+    if (!(amount > 0)) {
+      results.push({ id, valid: false, reason: "Amount must be greater than zero." });
+      stopped = true;
+      continue;
+    }
+    if (stopped || balance < amount) {
+      results.push({ id, valid: false, reason: "Not applied. This payment would make the balance negative. Balance at this point is " + balance + ".", code: "VAULT-NEG" });
+      stopped = true;
+      continue;
+    }
+    const toName = String(item.body?.toUsername || item.body?.to || "").trim().toLowerCase();
+    const to = toName ? await loadCitizen(env, toName) : null;
+    if (!to) {
+      results.push({ id, valid: false, reason: "Recipient was not found." });
+      continue;
+    }
+    balance = Math.round((balance - amount) * 100) / 100;
+    results.push({ id, valid: true, reason: apply ? "Applied." : "Valid. Would be applied.", code: "VAULT-OK" });
+    if (apply) {
+      citizen.balance = balance;
+      to.balance = Number(to.balance || 0) + amount;
+      await saveCitizen(env, to);
+      await saveCitizen(env, citizen);
+    }
+  }
+  return json({ results, balance, applied: apply });
 }
 
 async function overlordLogin(request, env) {
