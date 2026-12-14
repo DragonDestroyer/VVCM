@@ -1402,6 +1402,37 @@
             : '<option value="" disabled>No companies available</option>');
       }
 
+
+      async function showPayrollNotices() {
+        try {
+          const res = await VV_WORKER.get('/me/payroll-notices');
+          const items = (res.ok && res.data && res.data.items) || [];
+          if (!items.length || document.getElementById('payroll-notice')) return;
+          const company = items[0];
+          const el = document.createElement('div');
+          el.id = 'payroll-notice';
+          el.className = 'fixed inset-0 z-[90] bg-black/70 flex items-center justify-center p-4';
+          el.innerHTML = `
+            <div class="max-w-md w-full bg-vv-blue-950 border border-amber-400/30 rounded-2xl p-6">
+              <h2 class="text-lg font-semibold text-amber-200">Payroll change</h2>
+              <p class="text-sm text-white/70 mt-3">Weekly autopay is now the default for ${company.name || 'your company'}. Roles pay every Friday at 00:00 UTC for the hours/week set on the roster. Shift reports are no longer required unless you switch that company back.</p>
+              <p class="text-xs text-white/40 mt-2">Set hours/week on each role or that role pays nothing.</p>
+              <div class="flex gap-2 mt-5">
+                <button type="button" id="payroll-keep" class="flex-1 py-2 rounded-xl bg-vv-green-500 text-vv-blue-950 font-semibold text-sm">Keep weekly autopay</button>
+                <button type="button" id="payroll-revert" class="flex-1 py-2 rounded-xl border border-white/15 text-sm">Revert to reports</button>
+              </div>
+            </div>`;
+          document.body.appendChild(el);
+          const send = async (mode) => {
+            await VV_WORKER.post('/companies/' + encodeURIComponent(company.id) + '/payroll-mode', { mode });
+            el.remove();
+            showPayrollNotices();
+          };
+          document.getElementById('payroll-keep').onclick = () => send('weekly');
+          document.getElementById('payroll-revert').onclick = () => send('reports');
+        } catch (_) {}
+      }
+
     async function loadDashboard() {
       if (!requireSession()) return;
       document.getElementById('btn-send-pay')?.addEventListener('click', sendPayment);
@@ -1435,6 +1466,7 @@
         try { if (window.VV_QUEUE) VV_QUEUE.setCache({ me: me.data }); } catch (_) {}
       }
       try { if (window.VV_QUEUE) VV_QUEUE.preload(); } catch (_) {}
+      showPayrollNotices();
 
       const act = await VV_WORKER.get('/me/activity');
       const actEl = document.getElementById('account-activity');
